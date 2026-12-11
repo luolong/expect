@@ -200,14 +200,16 @@ fn ansi_is_stripped_for_matching_but_preserved_in_output() {
 }
 
 #[test]
-fn ambiguous_backtracking_waits_for_the_following_lines() {
+fn ambiguous_backtracking_collapses_eagerly() {
+    // `b` does not continue the surviving cursor, and the capped window does
+    // not reach the earlier `b`. The final `a` is outside that window too.
     let output = run(
         &["-B", "2", "-A", "1"],
         "b\na\na\nc\nc\n",
         "a\na\nb\nc\nc\nc\nc\na\n",
     );
     assert!(output.status.success());
-    assert_eq!(stdout(&output), "b\n");
+    assert_eq!(stdout(&output), "b\na\n");
 }
 
 #[test]
