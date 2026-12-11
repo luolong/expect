@@ -1,5 +1,89 @@
 # expect
-Command line tool to filter out expected input from stdin ant only print out the unexpected input.
+
+Filter expected lines out of stdin and print only the unexpected ones.
+
+```console
+$ cat expected.txt
+starting
+done
+
+$ printf 'starting\nnoise\ndone\n' | expect -f expected.txt
+noise
+```
+
+Every strategy matches the **whole line**. A line is suppressed only when it
+matches an expected line; otherwise it is printed.
+
+## Strategies
+
+`-s exact` (default) compares bytes:
+
+```console
+expect -f expected.txt < actual.log
+```
+
+`-s regex` treats each expected line as a regular expression. Anchors are added
+automatically, so the pattern must match the whole line:
+
+```console
+printf 'warning: unused\nok\n' | expect -s regex -f <(printf '^warning:.*\n')
+```
+
+`-s pattern` matches literals plus `<...>` tokens:
+
+```text
+request <_> took <NUM>ms from <IPV4>
+```
+
+- `<_>` matches any text.
+- `<NAME>` uses a token from the library.
+- `\<NAME>` matches literal angle brackets.
+- An unknown token is a compile error.
+- A token also matches its own placeholder text, e.g. `<IPV4>`.
+
+Load extra tokens with `-p FILE` or define one with `-D NAME=REGEX`:
+
+```console
+expect -s pattern -f expected.patterns -D 'TRACE=[0-9a-f]{16}'
+```
+
+## Matching context
+
+By default the expected list itself is the bound: the aligner may reconsider
+any previous expected line and skip ahead to any remaining one. This handles
+repeated blocks and missing lines without extra flags.
+
+`-B`, `-A`, and `-C` are optional caps:
+
+| Flag | Meaning |
+| --- | --- |
+| `-B N`, `--backtracking-context N` | Reconsider at most N previous expected lines |
+| `-A N`, `--look-ahead-context N` | Skip ahead at most N expected lines |
+| `-C N`, `--context-window N` | Cap both sides unless `-B` or `-A` overrides a side |
+
+Use them to make matching local, not because the default is slow. For example,
+`-B 0` is forward-only, and `-A 0` refuses to skip missing expected lines.
+
+`--loop` restarts the expected plan after its last line matches. With the
+default unbounded context this is usually unnecessary; it is useful when `-B`
+is capped.
+
+## Ambiguity
+
+When several expected lines match the current line, the aligner keeps every
+possible cursor instead of guessing. Lines are emitted as soon as all surviving
+paths agree. The rest wait until the following lines collapse the paths, the
+pending buffer is full, or input ends. If equally good paths remain, a line is
+suppressed only when every one of them matched it.
+
+This is a bounded beam search, not an exhaustive alignment. The bounds only
+matter on pathological input.
+
+## Literal prefilter
+
+Exact and pattern matchers expose a required literal. These literals are indexed
+with Aho-Corasick, so only patterns whose literal occurs in the line are fully
+checked. Regex patterns have no extracted literal and fall back to a full scan.
 
 ## Development
 

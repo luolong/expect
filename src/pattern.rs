@@ -3,10 +3,10 @@
 //! A pattern is a sequence of literal text and `<...>` tokens. The whole line
 //! must match (the compiled regex is anchored at both ends).
 //!
-//! A `<name>` is a token only when the library recognizes `name`; any other
-//! `<...>` (or a stray `<`) is literal text, so ordinary input containing angle
-//! brackets can still be matched. Use `\<` to force a literal `<` before a token
-//! name. `<_>` is the wildcard and is always available.
+//! A `<name>` is a token when the library recognizes `name`; an unknown name is
+//! an error, so typos do not silently become literal text. Use `\<` to force a
+//! literal `<` before a name. A `<` that does not start a well-formed token is
+//! still literal text. `<_>` is the wildcard and is always available.
 //!
 //! A name is recognized, in order, as:
 //!
@@ -38,49 +38,73 @@ const MAX_DEPTH: usize = 16;
 #[derive(Debug)]
 pub struct Pattern {
     regex: Regex,
+    literal: Option<String>,
 }
 
 impl Pattern {
     pub fn compile(source: &str, library: &Library) -> anyhow::Result<Self> {
-        let body = fragment(source, library, 0)?;
+        let fragment = fragment(source, library, 0)?;
 
-        let regex = Regex::new(&format!("^(?:{body})$"))
+        let regex = Regex::new(&format!("^(?:{})$", fragment.regex))
             .map_err(|err| anyhow::anyhow!("invalid pattern '{source}': {err}"))?;
 
-        Ok(Pattern { regex })
+        let literal = fragment.literals.into_iter().max_by_key(|s| s.len());
+
+        Ok(Pattern { regex, literal })
     }
 
     pub fn is_match(&self, line: &str) -> bool {
         self.regex.is_match(line)
     }
+
+    /// A literal substring that every matching line must contain.
+    pub fn literal(&self) -> Option<&str> {
+        self.literal.as_deref()
+    }
+}
+
+#[derive(Default)]
+struct Fragment {
+    regex: String,
+    literals: Vec<String>,
 }
 
 /// Build the regex fragment for `source`, without anchors.
-fn fragment(source: &str, library: &Library, depth: usize) -> anyhow::Result<String> {
-    let mut out = String::new();
+fn fragment(source: &str, library: &Library, depth: usize) -> anyhow::Result<Fragment> {
+    let mut out = Fragment::default();
+    let mut literal = String::new();
     let mut rest = source;
 
     while !rest.is_empty() {
         if let Some(after) = rest.strip_prefix("\\<") {
-            out.push_str(&escape("<"));
+            literal.push('<');
+            out.regex.push_str(&escape("<"));
             rest = after;
             continue;
         }
 
         if rest.starts_with('<') {
             if let Some((name, param, placeholder, after)) = split_token(rest) {
-                if let Some(value) = resolve(name, param, library, depth)? {
-                    // Literal placeholder first, then the value class.
-                    out.push_str(&format!("(?:{}|{})", escape(placeholder), value));
-                    rest = after;
-                    continue;
+                if !literal.is_empty() {
+                    out.literals.push(std::mem::take(&mut literal));
                 }
+                let value = resolve(name, param, library, depth)?;
+                // Literal placeholder first, then the value class.
+                out.regex
+                    .push_str(&format!("(?:{}|{})", escape(placeholder), value));
+                rest = after;
+                continue;
             }
         }
 
         let c = rest.chars().next().unwrap();
-        out.push_str(&escape(&c.to_string()));
+        literal.push(c);
+        out.regex.push_str(&escape(&c.to_string()));
         rest = &rest[c.len_utf8()..];
+    }
+
+    if !literal.is_empty() {
+        out.literals.push(literal);
     }
 
     Ok(out)
@@ -115,22 +139,22 @@ fn is_name(name: &str) -> bool {
     chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
 }
 
-/// The value fragment for `name`, or `None` when `name` is not a token.
+/// The value fragment for `name`.
 fn resolve(
     name: &str,
     param: Option<&str>,
     library: &Library,
     depth: usize,
-) -> anyhow::Result<Option<String>> {
+) -> anyhow::Result<String> {
     if let Some(value) = library.token(name) {
         if param.is_some() {
             anyhow::bail!("token '{name}' does not take a parameter");
         }
-        return Ok(Some(value.to_string()));
+        return Ok(value.to_string());
     }
 
     if name == "_" {
-        return Ok(Some(".*?".to_string()));
+        return Ok(".*?".to_string());
     }
 
     if let Some(spec) = library.alias(name) {
@@ -140,14 +164,14 @@ fn resolve(
         if depth >= MAX_DEPTH {
             anyhow::bail!("alias '{name}' expands too deeply (cycle?)");
         }
-        return Ok(Some(fragment(spec, library, depth + 1)?));
+        return Ok(fragment(spec, library, depth + 1)?.regex);
     }
 
     if let Some(kind) = kind_of(name) {
-        return Ok(Some(datetime_fragment(kind, param, library)?));
+        return datetime_fragment(kind, param, library);
     }
 
-    Ok(None)
+    anyhow::bail!("unknown token '<{name}>' (use '\\<{name}>' for literal text)")
 }
 
 fn kind_of(name: &str) -> Option<Kind> {
@@ -231,15 +255,52 @@ mod tests {
     }
 
     #[test]
-    fn unknown_token_is_literal() {
-        assert!(matches("<NOPE>", "<NOPE>"));
-        assert!(!matches("<NOPE>", "NOPE"));
+    fn unknown_token_is_reported() {
+        let error = Pattern::compile("<NOPE>", &library())
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("unknown token '<NOPE>'"));
+        assert!(error.contains("\\<NOPE>"));
     }
 
     #[test]
     fn escaped_angle_bracket_is_literal() {
         assert!(matches("\\<IPV4>", "<IPV4>"));
         assert!(!matches("\\<IPV4>", "10.0.0.7"));
+    }
+
+    #[test]
+    fn literal_is_the_longest_required_segment() {
+        let pattern = Pattern::compile("request <_> took <_>ms", &library()).unwrap();
+        assert_eq!(pattern.literal(), Some("request "));
+    }
+
+    #[test]
+    fn token_only_pattern_has_no_literal() {
+        assert_eq!(Pattern::compile("<_>", &library()).unwrap().literal(), None);
+        assert_eq!(
+            Pattern::compile("<IPV4>", &library()).unwrap().literal(),
+            None
+        );
+    }
+
+    #[test]
+    fn escaped_angle_bracket_is_part_of_the_literal() {
+        assert_eq!(
+            Pattern::compile("\\<IPV4>", &library()).unwrap().literal(),
+            Some("<IPV4>")
+        );
+    }
+
+    #[test]
+    fn alias_literals_are_not_required() {
+        // `<FOO>` may match its own placeholder text, which does not contain
+        // the alias's internal literals.
+        let mut lib = library();
+        lib.extend(Library::parse("[aliases]\nFOO = 'prefix<_>suffix'\n").unwrap());
+
+        assert_eq!(Pattern::compile("<FOO>", &lib).unwrap().literal(), None);
     }
 
     #[test]
