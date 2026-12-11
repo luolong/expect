@@ -189,6 +189,35 @@ fn same_static_prefix_is_resolved_by_the_following_sequence() {
 }
 
 #[test]
+fn kubectl_upgrade_noise_does_not_hide_failures() {
+    let expected = "\
+deployment.apps/<_> configured
+deployment.apps/<_> unchanged
+Waiting for deployment \"<_>\" rollout to finish: <_> of <_> updated replicas are available...
+deployment \"<_>\" successfully rolled out
+";
+    let actual = "\
+deployment.apps/api configured
+Waiting for deployment \"api\" rollout to finish: 1 of 3 updated replicas are available...
+Waiting for deployment \"api\" rollout to finish: 2 of 3 updated replicas are available...
+deployment \"api\" successfully rolled out
+deployment.apps/worker configured
+Waiting for deployment \"worker\" rollout to finish: 1 of 3 updated replicas are available...
+Error from server (NotFound): deployments.apps \"worker\" not found
+error: timed out waiting for the condition
+deployment.apps/cache unchanged
+";
+
+    let output = run(&["-s", "pattern"], expected, actual);
+    assert!(output.status.success());
+    assert_eq!(
+        stdout(&output),
+        "Error from server (NotFound): deployments.apps \"worker\" not found\n\
+error: timed out waiting for the condition\n"
+    );
+}
+
+#[test]
 fn empty_expected_file_prints_everything() {
     let output = run(&[], "", "a\nb\n");
     assert!(output.status.success());
