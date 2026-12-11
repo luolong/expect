@@ -13,6 +13,11 @@ pub trait Matcher {
 
     /// Does `line` match this expected line?
     fn matches(&self, line: &str) -> bool;
+
+    /// A literal substring that every matching line must contain, if known.
+    fn literal(&self) -> Option<&str> {
+        None
+    }
 }
 
 /// Matching strategy applied to every expected line.
@@ -20,7 +25,7 @@ pub trait Matcher {
 pub enum Strategy {
     /// Byte-for-byte equality.
     Exact,
-    /// The expected line is a regular expression matched anywhere in the line.
+    /// The expected line is a regular expression matched against the whole line.
     Regex,
     /// The expected line is a pattern: literals plus `<...>` tokens, e.g. `<_>`, `<IPV4>`.
     Pattern,
@@ -56,6 +61,10 @@ impl Matcher for Exact {
     fn matches(&self, line: &str) -> bool {
         self.expected == line
     }
+
+    fn literal(&self) -> Option<&str> {
+        (!self.expected.is_empty()).then_some(self.expected.as_str())
+    }
 }
 
 struct RegexMatcher {
@@ -65,7 +74,7 @@ struct RegexMatcher {
 
 impl RegexMatcher {
     fn new(expected: &str) -> anyhow::Result<Self> {
-        let pattern = Regex::new(expected)
+        let pattern = Regex::new(&format!("^(?:{expected})$"))
             .map_err(|err| anyhow::anyhow!("invalid pattern '{expected}': {err}"))?;
 
         Ok(RegexMatcher {
@@ -107,6 +116,10 @@ impl Matcher for PatternMatcher {
     fn matches(&self, line: &str) -> bool {
         self.pattern.is_match(line)
     }
+
+    fn literal(&self) -> Option<&str> {
+        self.pattern.literal()
+    }
 }
 
 #[cfg(test)]
@@ -134,15 +147,16 @@ mod tests {
     }
 
     #[test]
-    fn regex_matches_anywhere_in_the_line() {
+    fn regex_matches_the_whole_line() {
         let matcher = Strategy::Regex.compile("wor.d", &library()).unwrap();
-        assert!(matcher.matches("hello world"));
-        assert!(!matcher.matches("hello there"));
+        assert!(matcher.matches("world"));
+        assert!(!matcher.matches("hello world"));
+        assert!(!matcher.matches("worlds"));
     }
 
     #[test]
-    fn regex_is_anchored_when_the_pattern_is() {
-        let matcher = Strategy::Regex.compile("^warning:", &library()).unwrap();
+    fn regex_anchors_apply_to_the_whole_line() {
+        let matcher = Strategy::Regex.compile("^warning:.*", &library()).unwrap();
         assert!(matcher.matches("warning: unused import"));
         assert!(!matcher.matches("  warning: indented"));
     }
@@ -167,9 +181,33 @@ mod tests {
     }
 
     #[test]
-    fn pattern_strategy_treats_unknown_token_as_literal() {
-        let matcher = Strategy::Pattern.compile("<NOPE>", &library()).unwrap();
-        assert!(matcher.matches("<NOPE>"));
-        assert!(!matcher.matches("NOPE"));
+    fn pattern_strategy_reports_unknown_tokens() {
+        assert!(Strategy::Pattern.compile("<NOPE>", &library()).is_err());
+    }
+
+    #[test]
+    fn exact_exposes_its_line_as_a_literal() {
+        let matcher = Strategy::Exact.compile("hello world", &library()).unwrap();
+        assert_eq!(matcher.literal(), Some("hello world"));
+    }
+
+    #[test]
+    fn regex_has_no_required_literal() {
+        let matcher = Strategy::Regex.compile("wor.d", &library()).unwrap();
+        assert_eq!(matcher.literal(), None);
+    }
+
+    #[test]
+    fn pattern_exposes_a_required_literal() {
+        let matcher = Strategy::Pattern
+            .compile("request <_> took <_>ms", &library())
+            .unwrap();
+        assert_eq!(matcher.literal(), Some("request "));
+    }
+
+    #[test]
+    fn token_only_pattern_has_no_required_literal() {
+        let matcher = Strategy::Pattern.compile("<IPV4>", &library()).unwrap();
+        assert_eq!(matcher.literal(), None);
     }
 }

@@ -4,8 +4,9 @@
 # value of that type. Use a token as <NAME> in a pattern. The whole line must
 # match, so fragments need no anchors of their own.
 #
-# Names are matched case-insensitively. `<...>` that is not a name in any loaded
-# file is literal text. `<_>` is always the wildcard and is not defined here.
+# Names are matched case-insensitively. An unknown `<NAME>` is an error; use
+# `\<NAME>` to match literal angle brackets. `<_>` is always the wildcard and is
+# not defined here.
 #
 # Fragments are TOML literal strings (single-quoted), so backslashes are written
 # as-is rather than doubled.
