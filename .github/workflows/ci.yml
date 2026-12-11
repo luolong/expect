@@ -1,21 +1,37 @@
 name: ci
 
 on:
-  pull_request:
+  # Every branch push; tag pushes are handled by the release workflow.
   push:
-    branches: ["main"]
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
+  DAGGER_VERSION: "v0.21.12"
 
 jobs:
-  build:
+  ci:
+    name: compile and test
     runs-on: ubuntu-latest
-
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Build
-        run: cargo build --verbose
-      - name: Run tests
-        run: cargo test --verbose
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Quick pipeline: compile and run the tests inside a Rust container.
+      # The Dagger module lives in ./dagger.
+      - name: Compile and test
+        uses: dagger/dagger-for-github@v8.4.1
+        with:
+          version: ${{ env.DAGGER_VERSION }}
+          verb: call
+          args: ci --source=.
+          # Optional. Enables Dagger Cloud caching and traces across runs.
+          cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
