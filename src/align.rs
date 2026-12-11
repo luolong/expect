@@ -115,7 +115,6 @@ const MAX_TRANSITIONS: usize = 64;
 pub struct Aligner {
     expected: Vec<Box<dyn Matcher>>,
     window: Window,
-    loop_expected: bool,
     literal_index: Option<LiteralIndex>,
     always_candidates: Vec<usize>,
     candidates: Vec<usize>,
@@ -125,16 +124,11 @@ pub struct Aligner {
 
 impl Aligner {
     pub fn new(expected: Vec<Box<dyn Matcher>>, window: Window) -> Self {
-        Self::with_loop(expected, window, false)
-    }
-
-    pub fn with_loop(expected: Vec<Box<dyn Matcher>>, window: Window, loop_expected: bool) -> Self {
         let (literal_index, always_candidates) = LiteralIndex::new(&expected);
 
         Aligner {
             expected,
             window,
-            loop_expected,
             literal_index,
             always_candidates,
             candidates: Vec::new(),
@@ -253,19 +247,7 @@ impl Aligner {
             candidates.truncate(MAX_TRANSITIONS);
         }
 
-        candidates
-            .into_iter()
-            .map(|i| self.advance(i))
-            .collect()
-    }
-
-    fn advance(&self, index: usize) -> usize {
-        let next = index + 1;
-        if self.loop_expected && next == self.expected.len() {
-            0
-        } else {
-            next
-        }
+        candidates.into_iter().map(|i| i + 1).collect()
     }
 
     /// Emit the longest prefix whose match status is the same on every path.
@@ -273,7 +255,11 @@ impl Aligner {
         let mut agreed = 0;
         while agreed < self.pending.len() {
             let first = self.states[0].matches[agreed];
-            if self.states.iter().all(|state| state.matches[agreed] == first) {
+            if self
+                .states
+                .iter()
+                .all(|state| state.matches[agreed] == first)
+            {
                 agreed += 1;
             } else {
                 break;
@@ -440,21 +426,6 @@ mod tests {
         printed
     }
 
-    fn printed_looping(expected: &[&str], actual: &[&str], window: Window) -> Vec<String> {
-        let library = Library::core().unwrap();
-        let matchers = expected
-            .iter()
-            .map(|line| Strategy::Exact.compile(line, &library).unwrap())
-            .collect();
-        let mut aligner = Aligner::with_loop(matchers, window, true);
-        let mut printed = Vec::new();
-        for line in actual {
-            printed.extend(aligner.consume(line, line));
-        }
-        printed.extend(aligner.finish());
-        printed
-    }
-
     #[test]
     fn in_order_input_is_fully_suppressed() {
         assert!(printed(&["a", "b", "c"], &["a", "b", "c"]).is_empty());
@@ -519,12 +490,7 @@ mod tests {
     #[test]
     fn back_window_allows_a_block_to_repeat() {
         let window = Window::new(Some(3), None);
-        assert!(printed_with(
-            &["a", "b", "c"],
-            &["a", "b", "c", "a", "b", "c"],
-            window
-        )
-        .is_empty());
+        assert!(printed_with(&["a", "b", "c"], &["a", "b", "c", "a", "b", "c"], window).is_empty());
     }
 
     #[test]
@@ -533,11 +499,7 @@ mod tests {
         // printed; the rest of that block still matches.
         let window = Window::new(Some(2), None);
         assert_eq!(
-            printed_with(
-                &["a", "b", "c"],
-                &["a", "b", "c", "a", "b", "c"],
-                window
-            ),
+            printed_with(&["a", "b", "c"], &["a", "b", "c", "a", "b", "c"], window),
             ["a"]
         );
     }
@@ -560,12 +522,9 @@ mod tests {
             printed_with(&["a", "b", "c"], &["a", "c"], Window::new(Some(0), Some(0))),
             ["c"]
         );
-        assert!(printed_with(
-            &["a", "b", "c"],
-            &["a", "c"],
-            Window::new(Some(0), Some(1))
-        )
-        .is_empty());
+        assert!(
+            printed_with(&["a", "b", "c"], &["a", "c"], Window::new(Some(0), Some(1))).is_empty()
+        );
     }
 
     #[test]
@@ -707,51 +666,6 @@ mod tests {
             Window::default()
         )
         .is_empty());
-    }
-
-    #[test]
-    fn loop_allows_a_block_to_repeat() {
-        assert!(printed_looping(
-            &["a", "b"],
-            &["a", "b", "a", "b"],
-            Window::new(Some(0), None)
-        )
-        .is_empty());
-    }
-
-    #[test]
-    fn loop_handles_a_block_longer_than_the_window() {
-        assert!(printed_looping(
-            &["a", "b", "c", "d"],
-            &["a", "b", "c", "d", "a", "b", "c", "d"],
-            Window::default()
-        )
-        .is_empty());
-    }
-
-    #[test]
-    fn loop_prints_unexpected_lines_between_blocks() {
-        assert_eq!(
-            printed_looping(
-                &["a", "b"],
-                &["a", "b", "x", "a", "b"],
-                Window::new(Some(0), None)
-            ),
-            ["x"]
-        );
-    }
-
-    #[test]
-    fn loop_allows_a_single_expected_line_to_repeat() {
-        assert!(printed_looping(&["a"], &["a", "a", "a"], Window::new(Some(0), None)).is_empty());
-    }
-
-    #[test]
-    fn loop_with_empty_expectations_prints_everything() {
-        assert_eq!(
-            printed_looping(&[], &["a", "b"], Window::default()),
-            ["a", "b"]
-        );
     }
 
     #[test]

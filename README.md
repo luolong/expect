@@ -64,9 +64,50 @@ repeated blocks and missing lines without extra flags.
 Use them to make matching local, not because the default is slow. For example,
 `-B 0` is forward-only, and `-A 0` refuses to skip missing expected lines.
 
-`--loop` restarts the expected plan after its last line matches. With the
-default unbounded context this is usually unnecessary; it is useful when `-B`
-is capped.
+## Configuration
+
+Flags override environment variables, which override config files. `expect`
+reads the nearest `expect.toml` from the current directory upward, then
+`$XDG_CONFIG_HOME/expect/config.toml` (usually
+`~/.config/expect/config.toml`).
+
+```toml
+strategy = "pattern"
+back = 2
+ahead = 1
+patterns_dir = "/etc/expect/patterns"
+patterns = ["tokens.toml"]
+define = ["TRACE=[0-9a-f]{16}"]
+```
+
+| Setting | Environment variable | Flag |
+| --- | --- | --- |
+| `strategy` | `EXPECT_STRATEGY` | `-s`, `--strategy` |
+| `back` | `EXPECT_BACKTRACKING_CONTEXT` | `-B`, `--backtracking-context` |
+| `ahead` | `EXPECT_LOOK_AHEAD_CONTEXT` | `-A`, `--look-ahead-context` |
+| `context` | `EXPECT_CONTEXT_WINDOW` | `-C`, `--context-window` |
+| `patterns_dir` | `EXPECT_PATTERNS_DIR` | `--patterns-dir` |
+| `patterns` | `EXPECT_PATTERNS` | `-p`, `--patterns` |
+| `define` | `EXPECT_DEFINE` | `-D`, `--define` |
+
+`EXPECT_PATTERNS` and `EXPECT_DEFINE` take comma-separated lists.
+
+## Completions
+
+```console
+expect completion bash
+expect completion zsh --install
+```
+
+Supported shells are bash, elvish, fish, nushell, PowerShell, and zsh.
+`--install` writes the script where the shell looks for it.
+
+## Man page
+
+```console
+expect manpage > expect.1
+expect manpage --section 1 --out-file expect.1
+```
 
 ## Ambiguity
 

@@ -2,6 +2,7 @@
 name = "expect"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.91"
 
 description = "Suppress expected output from stdin."
 
@@ -9,9 +10,11 @@ description = "Suppress expected output from stdin."
 
 [dependencies]
 aho-corasick = "1"
-clap = { version = "4", features = ["derive", "color", "suggestions"] }
 anyhow = "1"
 derive-getters = "0.3"
 log = "0.4.20"
 regex = "1"
 toml = "1.1.8"
+usage-config = { version = "7", features = ["toml"] }
+usage-lib = { version = "7", default-features = false, features = ["manpage"] }
+usage-rs = { version = "7", features = ["completions", "config"] }
