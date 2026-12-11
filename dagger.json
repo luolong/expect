@@ -2,7 +2,7 @@
   "name": "expect",
   "engineVersion": "v0.21.12",
   "sdk": {
-    "source": "python"
+    "source": "typescript"
   },
   "source": "dagger"
 }
