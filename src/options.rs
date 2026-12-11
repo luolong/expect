@@ -1,56 +1,168 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use clap::Parser;
+use anyhow::Context;
 use derive_getters::Getters;
+use usage_rs::completion::Completion;
+use usage_rs::config::{resolve, EnvLayer, FileLayer, FileScope, Layers, XdgBase};
+use usage_rs::spec::ValueEnum as _;
+use usage_rs::{Args, Cli, Subcommands};
 
 use crate::align::Window;
 use crate::matcher::Strategy;
 
-#[derive(Debug, Getters, Parser)]
-#[command(author, version, about, long_about = None, arg_required_else_help = true)]
+/// Filter expected lines out of stdin and print only the unexpected ones.
+#[derive(Debug, Getters, Cli)]
+#[usage(
+    bin = "expect",
+    version,
+    arg_required_else_help,
+    completion,
+    config = Settings
+)]
 pub struct Options {
     /// read expected input from the file
-    #[arg(short, long, value_name = "FILE")]
+    #[usage(short, long, value_name = "FILE")]
     from_file: Option<PathBuf>,
 
     /// Strategy used to match expected lines against actual input
-    #[arg(short, long, value_enum, default_value = "exact")]
-    strategy: Strategy,
+    #[usage(short, long, value_enum)]
+    strategy: Option<Strategy>,
 
     /// Add a token library file for `pattern` matching (repeatable)
-    #[arg(short, long, value_name = "FILE")]
+    #[usage(short, long, value_name = "FILE")]
     patterns: Vec<PathBuf>,
 
     /// Define a one-off token for `pattern` matching, as NAME=REGEX (repeatable)
-    #[arg(short = 'D', long, value_name = "NAME=REGEX")]
+    #[usage(short = 'D', long, value_name = "NAME=REGEX")]
     define: Vec<String>,
 
     /// Override the extended patterns directory
-    #[arg(long, value_name = "DIR")]
+    #[usage(long, value_name = "DIR")]
     patterns_dir: Option<PathBuf>,
 
     /// Optional cap: expected patterns before the cursor to reconsider
     /// (default: all previous)
-    #[arg(short = 'B', long = "backtracking-context", value_name = "N")]
+    #[usage(short = 'B', long = "backtracking-context", value_name = "N")]
     back: Option<usize>,
 
     /// Optional cap: expected patterns after the cursor to skip to
     /// (default: all remaining)
-    #[arg(short = 'A', long = "look-ahead-context", value_name = "N")]
+    #[usage(short = 'A', long = "look-ahead-context", value_name = "N")]
     ahead: Option<usize>,
 
     /// Optional cap for both sides; overridden by --backtracking-context or
     /// --look-ahead-context
-    #[arg(short = 'C', long = "context-window", value_name = "N")]
+    #[usage(short = 'C', long = "context-window", value_name = "N")]
     context: Option<usize>,
 
-    /// Repeat the expected plan after its last line is consumed
-    #[arg(long = "loop")]
-    loop_expected: bool,
+    #[getter(skip)]
+    #[usage(subcommand)]
+    pub command: Option<Command>,
 
     /// Command line to start child process
-    #[arg(trailing_var_arg = true, hide = true)]
+    #[usage(arg, hide)]
     args: Vec<String>,
+}
+
+#[derive(Debug, Subcommands)]
+pub enum Command {
+    /// Generate shell completions
+    Completion(Completion),
+    /// Generate a man page
+    Manpage(Manpage),
+}
+
+#[derive(Debug, Args)]
+pub struct Manpage {
+    /// Manual section number (default: 1)
+    #[usage(short, long, default = "1")]
+    pub section: u8,
+
+    /// Output file path, or "-" for stdout (default)
+    #[usage(short, long, value_name = "FILE")]
+    pub out_file: Option<PathBuf>,
+}
+
+impl Manpage {
+    pub fn render(&self) -> anyhow::Result<String> {
+        let spec =
+            usage::Spec::parse_str_with_path(&Options::to_kdl(), Path::new("expect.usage.kdl"))
+                .map_err(|err| anyhow::anyhow!("building man page spec: {err}"))?;
+
+        usage::docs::manpage::ManpageRenderer::new(spec)
+            .with_section(self.section)
+            .render()
+            .map_err(|err| anyhow::anyhow!("rendering man page: {err}"))
+    }
+}
+
+/// Settings that may come from the environment or a config file.
+///
+/// Flags still win over these. The config file is `expect.toml` in the current
+/// directory or any parent, or `expect/config.toml` under the XDG config
+/// directory.
+#[allow(clippy::duplicated_attributes)]
+#[derive(Debug, usage_rs::Config)]
+#[usage(
+    file(path = "expect/config.toml", xdg = "config", format = "toml"),
+    file(path = "expect.toml", findup, scope = "project", format = "toml")
+)]
+pub struct Settings {
+    /// Matching strategy
+    #[usage(
+        env = "EXPECT_STRATEGY",
+        default = "exact",
+        choices("exact", "regex", "pattern")
+    )]
+    pub strategy: String,
+
+    /// Expected patterns before the cursor to reconsider
+    #[usage(env = "EXPECT_BACKTRACKING_CONTEXT")]
+    pub back: Option<usize>,
+
+    /// Expected patterns after the cursor to skip to
+    #[usage(env = "EXPECT_LOOK_AHEAD_CONTEXT")]
+    pub ahead: Option<usize>,
+
+    /// Symmetric cap for both sides
+    #[usage(env = "EXPECT_CONTEXT_WINDOW")]
+    pub context: Option<usize>,
+
+    /// Extended patterns directory
+    #[usage(env = "EXPECT_PATTERNS_DIR")]
+    pub patterns_dir: Option<PathBuf>,
+
+    /// Token library files
+    #[usage(env = "EXPECT_PATTERNS", parse = "list_by_comma")]
+    pub patterns: Option<Vec<PathBuf>>,
+
+    /// One-off token definitions as NAME=REGEX
+    #[usage(env = "EXPECT_DEFINE", parse = "list_by_comma")]
+    pub define: Option<Vec<String>>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            strategy: "exact".to_string(),
+            back: None,
+            ahead: None,
+            context: None,
+            patterns_dir: None,
+            patterns: None,
+            define: None,
+        }
+    }
+}
+
+pub struct Effective {
+    pub from_file: Option<PathBuf>,
+    pub strategy: Strategy,
+    pub patterns: Vec<PathBuf>,
+    pub define: Vec<String>,
+    pub patterns_dir: Option<PathBuf>,
+    pub window: Window,
+    pub args: Vec<String>,
 }
 
 impl Options {
@@ -59,29 +171,95 @@ impl Options {
     /// `--context-window` caps both sides; an explicit
     /// `--backtracking-context` or `--look-ahead-context` overrides its side.
     /// Without any flag, the expected list itself is the bound.
+    #[cfg(test)]
     pub fn window(&self) -> Window {
-        let mut back = self.back;
-        let mut ahead = self.ahead;
-
-        if let Some(context) = self.context {
-            back = back.or(Some(context));
-            ahead = ahead.or(Some(context));
-        }
-
-        Window::new(back, ahead)
+        resolve_window(self.back, self.ahead, self.context)
     }
+
+    pub fn effective(&self, settings: &Settings) -> anyhow::Result<Effective> {
+        let strategy = match self.strategy {
+            Some(strategy) => strategy,
+            None => parse_strategy(&settings.strategy)?,
+        };
+
+        let back = self
+            .back
+            .or(self.context)
+            .or(settings.back)
+            .or(settings.context);
+        let ahead = self
+            .ahead
+            .or(self.context)
+            .or(settings.ahead)
+            .or(settings.context);
+
+        Ok(Effective {
+            from_file: self.from_file.clone(),
+            strategy,
+            patterns: if self.patterns.is_empty() {
+                settings.patterns.clone().unwrap_or_default()
+            } else {
+                self.patterns.clone()
+            },
+            define: if self.define.is_empty() {
+                settings.define.clone().unwrap_or_default()
+            } else {
+                self.define.clone()
+            },
+            patterns_dir: self
+                .patterns_dir
+                .clone()
+                .or_else(|| settings.patterns_dir.clone()),
+            window: resolve_window(back, ahead, None),
+            args: self.args.clone(),
+        })
+    }
+}
+
+fn resolve_window(back: Option<usize>, ahead: Option<usize>, context: Option<usize>) -> Window {
+    let mut back = back;
+    let mut ahead = ahead;
+
+    if let Some(context) = context {
+        back = back.or(Some(context));
+        ahead = ahead.or(Some(context));
+    }
+
+    Window::new(back, ahead)
+}
+
+pub fn load_settings() -> anyhow::Result<Settings> {
+    let cwd = std::env::current_dir().context("reading current directory")?;
+    let env = EnvLayer::from_process();
+    let project = FileLayer::find_up("expect.toml", &cwd, None, FileScope::Project);
+    let user = FileLayer::xdg(XdgBase::Config, "expect/config.toml");
+    let layers = Layers::new().then(&env).then(&project).then(&user);
+
+    let resolved = resolve(Settings::SETTINGS_REGISTRY, layers)
+        .map_err(|err| anyhow::anyhow!("loading configuration: {err}"))?;
+
+    for warning in usage_rs::config::explain::warnings(&resolved) {
+        eprintln!("{warning}");
+    }
+
+    Settings::read(&resolved).map_err(|err| anyhow::anyhow!("reading configuration: {err}"))
+}
+
+fn parse_strategy(value: &str) -> anyhow::Result<Strategy> {
+    Strategy::from_choice(value).ok_or_else(|| anyhow::anyhow!("unknown strategy '{value}'"))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+
     use super::*;
-    use clap::Parser;
 
     fn options(args: &[&str]) -> Options {
-        let mut argv = vec!["expect"];
-        argv.extend_from_slice(args);
-        argv.push("dummy");
-        Options::parse_from(argv)
+        let mut argv: Vec<&OsStr> = vec![OsStr::new("expect")];
+        argv.extend(args.iter().map(OsStr::new));
+        argv.push(OsStr::new("dummy"));
+        Options::parse_from(&argv).expect("parse options")
     }
 
     #[test]
@@ -97,13 +275,7 @@ mod tests {
             Window::new(Some(5), Some(1))
         );
         assert_eq!(
-            options(&[
-                "--backtracking-context",
-                "5",
-                "--look-ahead-context",
-                "1"
-            ])
-            .window(),
+            options(&["--backtracking-context", "5", "--look-ahead-context", "1"]).window(),
             Window::new(Some(5), Some(1))
         );
     }
@@ -116,7 +288,10 @@ mod tests {
 
     #[test]
     fn context_window_caps_both_sides() {
-        assert_eq!(options(&["-C", "2"]).window(), Window::new(Some(2), Some(2)));
+        assert_eq!(
+            options(&["-C", "2"]).window(),
+            Window::new(Some(2), Some(2))
+        );
         assert_eq!(
             options(&["--context-window", "2"]).window(),
             Window::new(Some(2), Some(2))
@@ -137,16 +312,49 @@ mod tests {
 
     #[test]
     fn zero_context_disables_both_sides() {
-        assert_eq!(options(&["-C", "0"]).window(), Window::new(Some(0), Some(0)));
+        assert_eq!(
+            options(&["-C", "0"]).window(),
+            Window::new(Some(0), Some(0))
+        );
     }
 
     #[test]
-    fn loop_is_off_by_default() {
-        assert!(!*options(&[]).loop_expected());
+    fn settings_supply_defaults_when_flags_are_absent() {
+        let settings = Settings {
+            strategy: "pattern".to_string(),
+            back: Some(3),
+            ahead: Some(1),
+            ..Settings::default()
+        };
+
+        let effective = options(&[]).effective(&settings).unwrap();
+        assert_eq!(effective.strategy, Strategy::Pattern);
+        assert_eq!(effective.window, Window::new(Some(3), Some(1)));
     }
 
     #[test]
-    fn loop_flag_is_parsed() {
-        assert!(*options(&["--loop"]).loop_expected());
+    fn flags_override_settings() {
+        let settings = Settings {
+            strategy: "pattern".to_string(),
+            back: Some(3),
+            ..Settings::default()
+        };
+
+        let effective = options(&["-s", "regex", "-B", "0"])
+            .effective(&settings)
+            .unwrap();
+        assert_eq!(effective.strategy, Strategy::Regex);
+        assert_eq!(effective.window, Window::new(Some(0), None));
+    }
+
+    #[test]
+    fn cli_context_overrides_a_configured_back_window() {
+        let settings = Settings {
+            back: Some(9),
+            ..Settings::default()
+        };
+
+        let effective = options(&["-C", "2"]).effective(&settings).unwrap();
+        assert_eq!(effective.window, Window::new(Some(2), Some(2)));
     }
 }

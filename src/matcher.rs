@@ -21,7 +21,7 @@ pub trait Matcher {
 }
 
 /// Matching strategy applied to every expected line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, usage_rs::ValueEnum)]
 pub enum Strategy {
     /// Byte-for-byte equality.
     Exact,

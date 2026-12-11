@@ -31,10 +31,26 @@ impl Drop for TempFile {
 }
 
 fn run(args: &[&str], expected: &str, actual: &str) -> Output {
+    run_configured(args, expected, actual, None, &[])
+}
+
+fn run_configured(
+    args: &[&str],
+    expected: &str,
+    actual: &str,
+    dir: Option<&Path>,
+    envs: &[(&str, &str)],
+) -> Output {
     let expected_file = TempFile::new(expected);
     let mut command = Command::new(env!("CARGO_BIN_EXE_expect"));
     command.args(args);
     command.arg("-f").arg(expected_file.path());
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    for (key, value) in envs {
+        command.env(key, value);
+    }
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -48,6 +64,30 @@ fn run(args: &[&str], expected: &str, actual: &str) -> Output {
         .write_all(actual.as_bytes())
         .expect("write stdin");
     child.wait_with_output().expect("wait for expect")
+}
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "expect-cli-test-dir-{}-{}",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&path).expect("create temp dir");
+        TempDir(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 fn stdout(output: &Output) -> String {
@@ -89,13 +129,6 @@ fn look_ahead_zero_refuses_to_skip_missing_lines() {
 #[test]
 fn default_context_repeats_a_block() {
     let output = run(&[], "a\nb\nc\n", "a\nb\nc\na\nb\nc\n");
-    assert!(output.status.success());
-    assert_eq!(stdout(&output), "");
-}
-
-#[test]
-fn loop_repeats_with_forward_only_context() {
-    let output = run(&["--loop", "-B", "0"], "a\nb\n", "a\nb\na\nb\n");
     assert!(output.status.success());
     assert_eq!(stdout(&output), "");
 }
@@ -240,4 +273,86 @@ fn missing_expected_file_is_reported() {
 
     assert!(!output.status.success());
     assert!(stderr(&output).contains("Opening file"));
+}
+
+#[test]
+fn config_file_sets_the_strategy() {
+    let dir = TempDir::new();
+    fs::write(dir.path().join("expect.toml"), "strategy = \"pattern\"\n").expect("write config");
+
+    let output = run_configured(
+        &[],
+        "request <_> took <NUM>ms\n",
+        "request GET took 12ms\nnoise\n",
+        Some(dir.path()),
+        &[],
+    );
+
+    assert!(output.status.success());
+    assert_eq!(stdout(&output), "noise\n");
+}
+
+#[test]
+fn xdg_config_file_sets_the_strategy() {
+    let dir = TempDir::new();
+    let config_dir = dir.path().join("expect");
+    fs::create_dir_all(&config_dir).expect("create config dir");
+    fs::write(config_dir.join("config.toml"), "strategy = \"pattern\"\n").expect("write config");
+
+    let output = run_configured(
+        &[],
+        "request <_> took <NUM>ms\n",
+        "request GET took 12ms\nnoise\n",
+        None,
+        &[("XDG_CONFIG_HOME", dir.path().to_str().unwrap())],
+    );
+
+    assert!(output.status.success());
+    assert_eq!(stdout(&output), "noise\n");
+}
+
+#[test]
+fn environment_sets_the_strategy_and_flags_override_it() {
+    let envs = [("EXPECT_STRATEGY", "pattern")];
+    let expected = "request <_> took <NUM>ms\n";
+
+    let output = run_configured(&[], expected, "request GET took 12ms\nnoise\n", None, &envs);
+    assert!(output.status.success());
+    assert_eq!(stdout(&output), "noise\n");
+
+    let output = run_configured(
+        &["-s", "exact"],
+        expected,
+        "request GET took 12ms\n",
+        None,
+        &envs,
+    );
+    assert!(output.status.success());
+    assert_eq!(stdout(&output), "request GET took 12ms\n");
+}
+
+#[test]
+fn completion_subcommand_prints_a_script() {
+    let output = Command::new(env!("CARGO_BIN_EXE_expect"))
+        .args(["completion", "bash"])
+        .output()
+        .expect("run completion");
+
+    assert!(output.status.success());
+    let script = stdout(&output);
+    assert!(script.contains("__complete_word__"));
+    assert!(script.contains("_usage_complete_expect"));
+}
+
+#[test]
+fn manpage_subcommand_prints_roff() {
+    let output = Command::new(env!("CARGO_BIN_EXE_expect"))
+        .arg("manpage")
+        .output()
+        .expect("run manpage");
+
+    assert!(output.status.success());
+    let page = stdout(&output);
+    assert!(page.starts_with(".TH EXPECT 1"));
+    assert!(page.contains("strategy"));
 }
