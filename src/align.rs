@@ -8,10 +8,12 @@
 //! lets a block of expected lines repeat.
 //!
 //! Both sides are bounded by the expected list itself. `back` and `ahead` may
-//! tighten those bounds; `None` leaves a side unbounded within the list. Every
-//! matching candidate in the window is kept as a possible cursor instead of
-//! guessing; later lines narrow the choice. Pending output is held only while
-//! surviving paths disagree.
+//! tighten those bounds; `None` leaves a side unbounded within the list. The
+//! first line is matched against the window, producing candidate cursors.
+//! After that, each candidate checks only the next expected line. If some
+//! candidates continue, the line is suppressed and the others are dropped. If
+//! none continue, the window is rescanned to find a loop or a skipped block.
+//! Pending output is held only while surviving paths disagree.
 //!
 //! This stays stream alignment: a line is suppressed only by consuming an
 //! expected line, and each actual line is consumed at most once. Unexpected
@@ -101,16 +103,16 @@ struct State {
 
 /// Lines held while paths disagree. Beyond this, keep the best paths.
 const MAX_PENDING: usize = 64;
-/// Live paths in the beam.
+/// Live candidate paths.
 const MAX_STATES: usize = 64;
-/// Matching candidates expanded from one path.
-const MAX_TRANSITIONS: usize = 64;
 
 /// Consumes expected lines as actual lines arrive.
 ///
-/// When several earlier patterns match the same line, the aligner keeps each
-/// possible cursor alive instead of guessing. Lines whose outcome is already
-/// the same on every surviving path are emitted immediately; the rest wait
+/// The first line produces candidate cursors from the window. After that each
+/// candidate checks only the next expected line; a line that continues some
+/// candidates is suppressed and the others are dropped. When none continue,
+/// the window is rescanned for a loop or skipped block. Lines whose outcome is
+/// already the same on every surviving path are emitted at once; the rest wait
 /// until the paths agree, collapse, or reach the pending limit.
 pub struct Aligner {
     expected: Vec<Box<dyn Matcher>>,
@@ -132,10 +134,7 @@ impl Aligner {
             literal_index,
             always_candidates,
             candidates: Vec::new(),
-            states: vec![State {
-                cursor: 0,
-                matches: Vec::new(),
-            }],
+            states: Vec::new(),
             pending: Vec::new(),
         }
     }
@@ -149,39 +148,57 @@ impl Aligner {
 
         self.pending.push(raw.to_string());
 
-        let (min_lo, max_hi) = self
-            .states
-            .iter()
-            .map(|state| self.bounds(state.cursor))
-            .fold((usize::MAX, 0), |(lo, hi), (state_lo, state_hi)| {
-                (lo.min(state_lo), hi.max(state_hi))
-            });
-
-        let mut matching = std::mem::take(&mut self.candidates);
-        self.matching_indices(line, min_lo, max_hi, &mut matching);
-
+        // First try the next expected line on every live candidate. A line that
+        // continues some candidates is expected, so candidates that cannot
+        // continue are dropped immediately.
         let mut next_states = Vec::new();
         for state in &self.states {
-            let transitions = self.transitions(state.cursor, &matching);
-
-            if transitions.is_empty() {
-                let mut matches = state.matches.clone();
-                matches.push(false);
-                next_states.push(State {
-                    cursor: state.cursor,
-                    matches,
-                });
-            } else {
-                for cursor in transitions {
+            if let Some(matcher) = self.expected.get(state.cursor) {
+                if matcher.matches(line) {
                     let mut matches = state.matches.clone();
                     matches.push(true);
-                    next_states.push(State { cursor, matches });
+                    next_states.push(State {
+                        cursor: state.cursor + 1,
+                        matches,
+                    });
                 }
             }
         }
 
-        self.candidates = matching;
-        self.states = merge_states(next_states);
+        if !next_states.is_empty() {
+            self.states = merge_states(next_states);
+        } else {
+            // Nothing continued, so this line may start a loop or skip ahead.
+            // Search the whole window again and use the matches as fresh
+            // candidates.
+            let empty_states = self.states.is_empty();
+            let (lo, hi) = self.fallback_bounds();
+            let mut matching = std::mem::take(&mut self.candidates);
+            self.matching_indices(line, lo, hi, &mut matching);
+
+            if matching.is_empty() {
+                self.candidates = matching;
+                if empty_states {
+                    return std::mem::take(&mut self.pending);
+                }
+                for state in &mut self.states {
+                    state.matches.push(false);
+                }
+            } else {
+                let history = best_history(&self.states);
+                for &index in &matching {
+                    let mut matches = history.clone();
+                    matches.push(true);
+                    next_states.push(State {
+                        cursor: index + 1,
+                        matches,
+                    });
+                }
+                self.candidates = matching;
+                self.states = merge_states(next_states);
+            }
+        }
+
         self.limit_states();
 
         let mut out = self.flush_agreed_prefix();
@@ -197,6 +214,9 @@ impl Aligner {
         if self.pending.is_empty() {
             return Vec::new();
         }
+        if self.states.is_empty() {
+            return std::mem::take(&mut self.pending);
+        }
         if self.states.len() > 1 {
             self.retain_best();
         }
@@ -204,7 +224,7 @@ impl Aligner {
     }
 
     /// All expected indices whose full matcher accepts `line`, restricted to
-    /// the union of the live states' windows.
+    /// the given range.
     fn matching_indices(&self, line: &str, lo: usize, hi: usize, out: &mut Vec<usize>) {
         out.clear();
 
@@ -232,22 +252,18 @@ impl Aligner {
         (lo, hi)
     }
 
-    /// Possible next cursors for one state. Every match in the window is kept;
-    /// if there are too many, the closest to the cursor win.
-    fn transitions(&self, cursor: usize, matching: &[usize]) -> Vec<usize> {
-        let (lo, hi) = self.bounds(cursor);
-        let mut candidates: Vec<usize> = matching
-            .iter()
-            .copied()
-            .filter(|&i| i >= lo && i <= hi)
-            .collect();
-
-        if candidates.len() > MAX_TRANSITIONS {
-            candidates.sort_by_key(|&i| (i.abs_diff(cursor), i));
-            candidates.truncate(MAX_TRANSITIONS);
+    /// The range to rescan when no candidate continues.
+    fn fallback_bounds(&self) -> (usize, usize) {
+        if self.states.is_empty() {
+            return self.bounds(0);
         }
 
-        candidates.into_iter().map(|i| i + 1).collect()
+        self.states
+            .iter()
+            .map(|state| self.bounds(state.cursor))
+            .fold((usize::MAX, 0), |(lo, hi), (state_lo, state_hi)| {
+                (lo.min(state_lo), hi.max(state_hi))
+            })
     }
 
     /// Emit the longest prefix whose match status is the same on every path.
@@ -319,7 +335,7 @@ impl Aligner {
         self.states.retain(|state| score(&state.matches) == best);
     }
 
-    /// Bound the beam. Best paths first, then the smallest cursors.
+    /// Bound the candidate set. Best paths first, then the smallest cursors.
     fn limit_states(&mut self) {
         if self.states.len() > MAX_STATES {
             self.states
@@ -377,6 +393,31 @@ fn merge_states(states: Vec<State>) -> Vec<State> {
 
 fn score(matches: &[bool]) -> usize {
     matches.iter().filter(|&&m| m).count()
+}
+
+/// The history shared by the best paths. Ties are intersected so a fallback
+/// never hides a line that one of them disagreed on.
+fn best_history(states: &[State]) -> Vec<bool> {
+    let best_score = states.iter().map(|state| score(&state.matches)).max();
+    let Some(best_score) = best_score else {
+        return Vec::new();
+    };
+
+    let mut history: Option<Vec<bool>> = None;
+    for state in states
+        .iter()
+        .filter(|state| score(&state.matches) == best_score)
+    {
+        match &mut history {
+            None => history = Some(state.matches.clone()),
+            Some(history) => {
+                for (line, matched) in history.iter_mut().zip(state.matches.iter()) {
+                    *line &= *matched;
+                }
+            }
+        }
+    }
+    history.unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -551,6 +592,25 @@ mod tests {
     }
 
     #[test]
+    fn matching_line_collapses_non_matching_candidates() {
+        let library = Library::core().unwrap();
+        let expected = (0..8)
+            .map(|index| {
+                let pattern = if index <= 4 { "^start$|^x$" } else { "^start$" };
+                Strategy::Regex.compile(pattern, &library).unwrap()
+            })
+            .collect();
+        let mut aligner = Aligner::new(expected, Window::new(Some(1), Some(7)));
+
+        let _ = aligner.consume("start", "start");
+        assert_eq!(aligner.cursors(), (1..=8).collect::<Vec<_>>());
+
+        let printed = aligner.consume("x", "x");
+        assert!(printed.is_empty());
+        assert_eq!(aligner.cursors(), [2, 3, 4, 5]);
+    }
+
+    #[test]
     fn ambiguous_cursors_collapse_on_the_next_line() {
         let mut aligner = aligner_with(&["a", "b", "a", "c"], Window::default());
         let _ = aligner.consume("a", "a");
@@ -564,20 +624,21 @@ mod tests {
     }
 
     #[test]
-    fn ambiguous_output_waits_for_the_best_path() {
+    fn continuation_collapses_to_the_matching_cursor() {
         let mut aligner = aligner_with(&["a", "b", "a", "c"], Window::new(Some(3), Some(0)));
         let _ = aligner.consume("a", "a");
         let _ = aligner.consume("b", "b");
         let _ = aligner.consume("a", "a");
         let _ = aligner.consume("a", "a"); // paths {1, 3}, both matched
 
-        // Only cursor 3 can match `c`, so the outcome is still ambiguous.
+        // Only cursor 3 can continue to `c`, so cursor 1 is dropped.
         assert!(aligner.consume("c", "c").is_empty());
+        assert_eq!(aligner.cursors(), [4]);
         assert!(aligner.finish().is_empty());
     }
 
     #[test]
-    fn unresolved_ambiguity_prints_unmatched_lines() {
+    fn eager_collapse_prints_an_unmatched_line_immediately() {
         let mut aligner = aligner_with(&["a", "b", "a", "c"], Window::new(Some(3), Some(0)));
         let _ = aligner.consume("a", "a");
         let _ = aligner.consume("b", "b");
@@ -585,12 +646,12 @@ mod tests {
         let _ = aligner.consume("a", "a");
 
         assert!(aligner.consume("c", "c").is_empty());
-        assert!(aligner.consume("x", "x").is_empty());
-        assert_eq!(aligner.finish(), ["x"]);
+        assert_eq!(aligner.consume("x", "x"), ["x"]);
+        assert!(aligner.finish().is_empty());
     }
 
     #[test]
-    fn tied_best_paths_print_lines_they_disagree_on() {
+    fn eager_collapse_suppresses_lines_matched_by_some_path() {
         let window = Window::new(Some(2), Some(1));
         assert_eq!(
             printed_with(
@@ -598,7 +659,7 @@ mod tests {
                 &["b", "c", "a", "b", "b", "b", "a", "c"],
                 window
             ),
-            ["b", "a", "c"]
+            ["b", "c"]
         );
     }
 
@@ -615,9 +676,10 @@ mod tests {
     }
 
     #[test]
-    fn alternate_cursor_can_suppress_a_later_line() {
-        // Nearest-backtracking prints both `b` and the final `a`; keeping the
-        // alternate cursor lets the final `a` match expected index 2.
+    fn eager_collapse_drops_the_alternate_cursor() {
+        // `b` does not continue the surviving cursor, and the capped window
+        // does not reach the earlier `b`. The final `a` is outside that window
+        // too, so both are printed.
         let window = Window::new(Some(2), Some(1));
         assert_eq!(
             printed_with(
@@ -625,7 +687,7 @@ mod tests {
                 &["a", "a", "b", "c", "c", "c", "c", "a"],
                 window
             ),
-            ["b"]
+            ["b", "a"]
         );
     }
 

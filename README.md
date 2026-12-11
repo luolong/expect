@@ -111,14 +111,17 @@ expect manpage --section 1 --out-file expect.1
 
 ## Ambiguity
 
-When several expected lines match the current line, the aligner keeps every
-possible cursor instead of guessing. Lines are emitted as soon as all surviving
-paths agree. The rest wait until the following lines collapse the paths, the
-pending buffer is full, or input ends. If equally good paths remain, a line is
-suppressed only when every one of them matched it.
+The first line is matched against the whole window, producing candidate
+cursors. After that, each candidate checks only the next expected line. If some
+candidates continue, the line is suppressed and candidates that cannot
+continue are dropped immediately. If no candidate continues, the aligner
+rescans the window to detect a loop or a skipped block. Candidates collapse as
+successive lines narrow them; if the rescan finds nothing, the line is printed
+and the surviving candidates stay available. Pending lines are suppressed only
+when all surviving candidates agree.
 
-This is a bounded beam search, not an exhaustive alignment. The bounds only
-matter on pathological input.
+This is a bounded candidate search, not an exhaustive alignment. The bounds
+only matter on pathological input.
 
 ## Literal prefilter
 
