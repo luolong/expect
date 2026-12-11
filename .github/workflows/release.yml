@@ -1,0 +1,132 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  DAGGER_VERSION: "v0.21.12"
+
+jobs:
+  # Never publish a binary that does not compile or pass its tests.
+  verify:
+    name: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Compile and test
+        uses: dagger/dagger-for-github@v8.4.1
+        with:
+          version: ${{ env.DAGGER_VERSION }}
+          verb: call
+          args: ci --source=.
+          cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
+
+  build:
+    name: build ${{ matrix.target }}
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux targets are cross-compiled by the Dagger module.
+          - { target: x86_64-unknown-linux-gnu,  os: ubuntu-latest, bin: expect,     archive: tar.gz }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-latest, bin: expect,     archive: tar.gz }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, bin: expect,     archive: tar.gz }
+          # MSVC needs the Windows SDK/toolchain, so build on a Windows runner.
+          - { target: x86_64-pc-windows-msvc,    os: windows-latest, bin: expect.exe, archive: zip }
+          # macOS has no Linux container runtime on hosted runners, so build
+          # these natively with the host Rust toolchain.
+          - { target: x86_64-apple-darwin,       os: macos-latest,  bin: expect,     archive: tar.gz }
+          - { target: aarch64-apple-darwin,      os: macos-latest,  bin: expect,     archive: tar.gz }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build with Dagger (Linux)
+        if: runner.os == 'Linux'
+        uses: dagger/dagger-for-github@v8.4.1
+        with:
+          version: ${{ env.DAGGER_VERSION }}
+          verb: call
+          args: build --source=. --target=${{ matrix.target }} export --path=./dist/${{ matrix.bin }}
+          cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
+
+      - name: Set up Rust (macOS)
+        if: runner.os == 'macOS'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build natively (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --release --locked --target "${{ matrix.target }}"
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${{ matrix.bin }}"
+
+      - name: Set up Rust (Windows)
+        if: runner.os == 'Windows'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build natively (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --release --locked --target "${{ matrix.target }}"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${{ matrix.bin }}"
+
+      - name: Package (tar.gz)
+        if: matrix.archive == 'tar.gz'
+        run: |
+          mkdir -p out
+          tar -czf "out/expect-${{ github.ref_name }}-${{ matrix.target }}.tar.gz" -C dist "${{ matrix.bin }}"
+
+      - name: Package (zip)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Compress-Archive -Path "dist/${{ matrix.bin }}" -DestinationPath "out/expect-${{ github.ref_name }}-${{ matrix.target }}.zip"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: expect-${{ matrix.target }}
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums
+        run: |
+          cd dist
+          sha256sum expect-* > sha256sums.txt
+          cat sha256sums.txt
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true
