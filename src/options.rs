@@ -89,12 +89,35 @@ impl Manpage {
             usage::Spec::parse_str_with_path(&Options::to_kdl(), Path::new("expect.usage.kdl"))
                 .map_err(|err| anyhow::anyhow!("building man page spec: {err}"))?;
 
-        usage::docs::manpage::ManpageRenderer::new(spec)
+        let mut page = usage::docs::manpage::ManpageRenderer::new(spec)
             .with_section(self.section)
             .render()
-            .map_err(|err| anyhow::anyhow!("rendering man page: {err}"))
+            .map_err(|err| anyhow::anyhow!("rendering man page: {err}"))?;
+        page.push_str(EXAMPLES);
+        Ok(page)
     }
 }
+
+const EXAMPLES: &str = r#"
+.SH EXAMPLES
+Filter standard output using an exact expected list:
+.PP
+.nf
+expect -f expected.txt < actual.log
+.fi
+.PP
+Treat each expected line as a regular expression:
+.PP
+.nf
+expect -s regex -f expected.regex < actual.log
+.fi
+.PP
+Use pattern matching with a one-off token:
+.PP
+.nf
+expect -s pattern -f expected.patterns -D 'TRACE=[0-9a-f]{16}' < actual.log
+.fi
+"#;
 
 /// Settings that may come from the environment or a config file.
 ///

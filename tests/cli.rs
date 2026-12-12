@@ -357,4 +357,6 @@ fn manpage_subcommand_prints_roff() {
     let page = stdout(&output);
     assert!(page.starts_with(".TH EXPECT 1"));
     assert!(page.contains("strategy"));
+    assert!(page.contains(".SH EXAMPLES"));
+    assert!(page.contains("expect -f expected.txt"));
 }
