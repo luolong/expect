@@ -170,7 +170,7 @@ impl Options {
     ///
     /// `--context-window` caps both sides; an explicit
     /// `--backtracking-context` or `--look-ahead-context` overrides its side.
-    /// Without any flag, the expected list itself is the bound.
+    /// Without any flag, there is no tighter limit than the expected list.
     #[cfg(test)]
     pub fn window(&self) -> Window {
         resolve_window(self.back, self.ahead, self.context)

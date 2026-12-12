@@ -49,10 +49,10 @@ expect -s pattern -f expected.patterns -D 'TRACE=[0-9a-f]{16}'
 
 ## Matching context
 
-By default the expected list itself is the bound: when no candidate continues,
-the rescan can find a loop anywhere before the candidate positions or a skipped
-block anywhere after them. This handles repeated blocks and missing lines
-without extra flags.
+By default there is no separate context cap: when no candidate can continue,
+the matcher may rescan any earlier expected line for a loop, or any later one
+for a skipped block. Repeated blocks and missing lines therefore work without
+extra flags.
 
 `-B`, `-A`, and `-C` are optional caps:
 
