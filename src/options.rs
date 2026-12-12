@@ -202,7 +202,8 @@ impl Options {
     pub fn effective(&self, settings: &Settings) -> anyhow::Result<Effective> {
         let strategy = match self.strategy {
             Some(strategy) => strategy,
-            None => parse_strategy(&settings.strategy)?,
+            None => Strategy::from_choice(&settings.strategy)
+                .ok_or_else(|| anyhow::anyhow!("unknown strategy '{}'", settings.strategy))?,
         };
 
         let back = self
@@ -219,26 +220,29 @@ impl Options {
         Ok(Effective {
             from_file: self.from_file.clone(),
             strategy,
-            patterns: if self.patterns.is_empty() {
-                settings.patterns.clone().unwrap_or_default()
-            } else {
-                self.patterns.clone()
-            },
-            define: if self.define.is_empty() {
-                settings.define.clone().unwrap_or_default()
-            } else {
-                self.define.clone()
-            },
+            patterns: flag_or_setting(&self.patterns, &settings.patterns),
+            define: flag_or_setting(&self.define, &settings.define),
             patterns_dir: self
                 .patterns_dir
                 .clone()
                 .or_else(|| settings.patterns_dir.clone()),
-            window: resolve_window(back, ahead, None),
+            window: Window::new(back, ahead),
             args: self.args.clone(),
         })
     }
 }
 
+/// A repeatable flag overrides the configured list; an empty flag list falls
+/// back to the setting.
+fn flag_or_setting<T: Clone>(flags: &[T], setting: &Option<Vec<T>>) -> Vec<T> {
+    if flags.is_empty() {
+        setting.clone().unwrap_or_default()
+    } else {
+        flags.to_vec()
+    }
+}
+
+#[cfg(test)]
 fn resolve_window(back: Option<usize>, ahead: Option<usize>, context: Option<usize>) -> Window {
     let mut back = back;
     let mut ahead = ahead;
@@ -266,10 +270,6 @@ pub fn load_settings() -> anyhow::Result<Settings> {
     }
 
     Settings::read(&resolved).map_err(|err| anyhow::anyhow!("reading configuration: {err}"))
-}
-
-fn parse_strategy(value: &str) -> anyhow::Result<Strategy> {
-    Strategy::from_choice(value).ok_or_else(|| anyhow::anyhow!("unknown strategy '{value}'"))
 }
 
 #[cfg(test)]

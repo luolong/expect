@@ -83,18 +83,16 @@ fn fragment(source: &str, library: &Library, depth: usize) -> anyhow::Result<Fra
             continue;
         }
 
-        if rest.starts_with('<') {
-            if let Some((name, param, placeholder, after)) = split_token(rest) {
-                if !literal.is_empty() {
-                    out.literals.push(std::mem::take(&mut literal));
-                }
-                let value = resolve(name, param, library, depth)?;
-                // Literal placeholder first, then the value class.
-                out.regex
-                    .push_str(&format!("(?:{}|{})", escape(placeholder), value));
-                rest = after;
-                continue;
+        if let Some((name, param, placeholder, after)) = split_token(rest) {
+            if !literal.is_empty() {
+                out.literals.push(std::mem::take(&mut literal));
             }
+            let value = resolve(name, param, library, depth)?;
+            // Literal placeholder first, then the value class.
+            out.regex
+                .push_str(&format!("(?:{}|{})", escape(placeholder), value));
+            rest = after;
+            continue;
         }
 
         let c = rest.chars().next().unwrap();
@@ -112,10 +110,11 @@ fn fragment(source: &str, library: &Library, depth: usize) -> anyhow::Result<Fra
 
 /// Split `<name[:param]>` at the start of `s`, if it is a well-formed token.
 fn split_token(s: &str) -> Option<(&str, Option<&str>, &str, &str)> {
-    let close = s.find('>')?;
-    let inner = &s[1..close];
-    let placeholder = &s[..=close];
-    let after = &s[close + 1..];
+    let rest = s.strip_prefix('<')?;
+    let close = rest.find('>')?;
+    let inner = &rest[..close];
+    let placeholder = &s[..close + 2];
+    let after = &rest[close + 1..];
 
     let (name, param) = match inner.split_once(':') {
         Some((name, param)) => {
