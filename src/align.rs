@@ -73,7 +73,7 @@ impl LiteralIndex {
 
 /// How far around a candidate cursor the rescan may look.
 ///
-/// `None` on either side means the expected list itself is the bound: all
+/// `None` on either side means no tighter limit than the expected list: all
 /// previous patterns may start a loop, or all remaining patterns may be
 /// skipped to. `Window::default()` applies no tighter bound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
