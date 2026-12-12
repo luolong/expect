@@ -112,29 +112,33 @@ expect manpage --section 1 --out-file expect.1
 
 ## Loops and skipped patterns
 
-Repeated blocks and missing expected lines both look like a sequence that
-suddenly stops matching. The matcher handles that by keeping several candidate
-cursors alive. A candidate is a possible position in the expected list; extra
-candidates are not a feature of their own, they are how the matcher finds the
-next loop iteration or the next pattern after a skip.
+Real logs repeat blocks and omit expected lines. When an actual line matches an
+expected line somewhere in the window, the matcher cannot yet know whether it
+is:
 
-The first actual line is matched against the whole window and seeds candidates.
-After that, each candidate checks only its next expected line. Candidates that
-continue advance; candidates that do not are dropped. If 4 of 8 candidates
-continue, the line is suppressed and only those 4 remain.
+- the next expected line,
+- the first line of another pass through a repeated block,
+- the line after one or more expected lines that never appeared.
 
-When no candidate continues, the matcher rescans the window around the
-surviving candidates. Matches before a candidate position indicate a loop;
-matches after it indicate a skipped block. Those positions become the new
-candidate set. If the rescan finds nothing, the line is printed and the
-surviving candidates stay available. The rescan uses the configured window, so
-`-B` and `-A` caps still apply.
+A single cursor has to guess. If it guesses wrong, the mistake propagates: a
+line that should have started a loop is printed as unexpected, or one missing
+expected line makes every later line look wrong.
 
-The new candidates collapse as following lines narrow the choice. Pending lines
-are suppressed only when all surviving candidates agree.
+The matcher avoids guessing by keeping several candidate positions alive. Each
+candidate is one possible answer to “where are we in the expected list?”
+Following lines provide evidence: candidates whose next expected line matches
+advance, and candidates that cannot continue are dropped. The candidate set
+therefore collapses on its own as soon as the input distinguishes the
+possibilities. That collapse is a consequence of the design, not the goal.
 
-This is a bounded candidate search, not an exhaustive alignment. The bounds
-only matter on pathological input.
+When no candidate can continue, the matcher rescans the configured window for
+a loop start or a skipped block. The rescan is the fallback that keeps a wrong
+early guess from becoming permanent. `-B` and `-A` cap how far that fallback
+may look; the default is the whole expected list.
+
+This is deliberately a bounded candidate search rather than full backtracking.
+It keeps the common sequential case cheap while still recovering from loops
+and missing lines.
 
 ## Development
 
