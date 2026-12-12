@@ -47,23 +47,58 @@ Load extra tokens with `-p FILE` or define one with `-D NAME=REGEX`:
 expect -s pattern -f expected.patterns -D 'TRACE=[0-9a-f]{16}'
 ```
 
-## Matching context
+## Repeated blocks and missing lines
 
-When no candidate can continue, the matcher rescans the expected list: an
-earlier line can start a loop, and a later line can be the next pattern after a
-skipped block. Repeated blocks and missing lines therefore work without extra
-flags.
+An expected list does not have to match the input one line at a time. `expect`
+also handles two common log shapes:
 
-`-B`, `-A`, and `-C` are optional caps:
+- **Repeated blocks.** If an actual line matches an earlier expected line,
+  `expect` treats it as another pass through that block.
+- **Missing lines.** If an actual line matches a later expected line, `expect`
+  treats the expected lines in between as absent.
+
+For example, this expected list accepts any number of retries:
+
+```text
+connecting
+retrying
+connected
+```
+
+It matches:
+
+```text
+connecting
+retrying
+retrying
+connected
+```
+
+The same rules let an optional line disappear. This expected list:
+
+```text
+start
+optional
+done
+```
+
+matches:
+
+```text
+start
+done
+```
+
+By default, `expect` may look through the whole expected list for a repeated or
+missing line. `-B` and `-A` limit that search:
 
 | Flag | Meaning |
 | --- | --- |
-| `-B N`, `--backtracking-context N` | Rescan at most N expected lines before each candidate for a loop |
-| `-A N`, `--look-ahead-context N` | Rescan at most N expected lines after each candidate for a skipped block |
-| `-C N`, `--context-window N` | Cap both rescan directions unless `-B` or `-A` overrides a side |
+| `-B N`, `--backtracking-context N` | Look at most N earlier expected lines for a repeated block |
+| `-A N`, `--look-ahead-context N` | Look at most N later expected lines for a missing line |
+| `-C N`, `--context-window N` | Cap both directions unless `-B` or `-A` overrides a side |
 
-Use them to make rescanning local, not because the default is slow. For example,
-`-B 0` disables loop rescanning, and `-A 0` disables skipped-block rescanning.
+Set `-B 0` to disallow repeated blocks, or `-A 0` to disallow missing lines.
 
 ## Configuration
 
@@ -109,36 +144,6 @@ Supported shells are bash, elvish, fish, nushell, PowerShell, and zsh.
 expect manpage > expect.1
 expect manpage --section 1 --out-file expect.1
 ```
-
-## Loops and skipped patterns
-
-Real logs repeat blocks and omit expected lines. When an actual line matches an
-expected line somewhere in the window, the matcher cannot yet know whether it
-is:
-
-- the next expected line,
-- the first line of another pass through a repeated block,
-- the line after one or more expected lines that never appeared.
-
-A single cursor has to guess. If it guesses wrong, the mistake propagates: a
-line that should have started a loop is printed as unexpected, or one missing
-expected line makes every later line look wrong.
-
-The matcher avoids guessing by keeping several candidate positions alive. Each
-candidate is one possible answer to “where are we in the expected list?”
-Following lines provide evidence: candidates whose next expected line matches
-advance, and candidates that cannot continue are dropped. The candidate set
-therefore collapses on its own as soon as the input distinguishes the
-possibilities. That collapse is a consequence of the design, not the goal.
-
-When no candidate can continue, the matcher rescans the configured window for
-a loop start or a skipped block. The rescan is the fallback that keeps a wrong
-early guess from becoming permanent. `-B` and `-A` cap how far that fallback
-may look; the default is the whole expected list.
-
-This is deliberately a bounded candidate search rather than full backtracking.
-It keeps the common sequential case cheap while still recovering from loops
-and missing lines.
 
 ## Development
 
