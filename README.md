@@ -109,16 +109,27 @@ expect manpage > expect.1
 expect manpage --section 1 --out-file expect.1
 ```
 
-## Ambiguity
+## Loops and skipped patterns
 
-The first line is matched against the whole window, producing candidate
-cursors. After that, each candidate checks only the next expected line. If some
-candidates continue, the line is suppressed and candidates that cannot
-continue are dropped immediately. If no candidate continues, the aligner
-rescans the window to detect a loop or a skipped block. Candidates collapse as
-successive lines narrow them; if the rescan finds nothing, the line is printed
-and the surviving candidates stay available. Pending lines are suppressed only
-when all surviving candidates agree.
+Repeated blocks and missing expected lines both look like a sequence that
+suddenly stops matching. The matcher handles that by keeping several candidate
+cursors alive. A candidate is a possible position in the expected list; extra
+candidates are not a feature of their own, they are how the matcher finds the
+next loop iteration or the next pattern after a skip.
+
+The first actual line is matched against the whole window and seeds candidates.
+After that, each candidate checks only its next expected line. Candidates that
+continue advance; candidates that do not are dropped. If 4 of 8 candidates
+continue, the line is suppressed and only those 4 remain.
+
+When no candidate continues, the matcher rescans the window. A match earlier
+than the current cursor is a loop; a match later is a skipped block. The
+matching positions become the new candidates. If the rescan finds nothing, the
+line is printed and the surviving candidates stay available. The rescan uses
+the configured window, so `-B` and `-A` caps still apply.
+
+Candidates collapse as following lines narrow the choice. Pending lines are
+suppressed only when all surviving candidates agree.
 
 This is a bounded candidate search, not an exhaustive alignment. The bounds
 only matter on pathological input.
