@@ -40,18 +40,18 @@ pub struct Options {
     #[usage(long, value_name = "DIR")]
     patterns_dir: Option<PathBuf>,
 
-    /// Optional cap: expected patterns before the cursor to reconsider
+    /// Optional cap: expected lines before each candidate to rescan for a loop
     /// (default: all previous)
     #[usage(short = 'B', long = "backtracking-context", value_name = "N")]
     back: Option<usize>,
 
-    /// Optional cap: expected patterns after the cursor to skip to
-    /// (default: all remaining)
+    /// Optional cap: expected lines after each candidate to rescan for a
+    /// skipped block (default: all remaining)
     #[usage(short = 'A', long = "look-ahead-context", value_name = "N")]
     ahead: Option<usize>,
 
-    /// Optional cap for both sides; overridden by --backtracking-context or
-    /// --look-ahead-context
+    /// Optional cap for both rescan directions; overridden by
+    /// --backtracking-context or --look-ahead-context
     #[usage(short = 'C', long = "context-window", value_name = "N")]
     context: Option<usize>,
 
@@ -116,15 +116,15 @@ pub struct Settings {
     )]
     pub strategy: String,
 
-    /// Expected patterns before the cursor to reconsider
+    /// Expected lines before each candidate to rescan for a loop
     #[usage(env = "EXPECT_BACKTRACKING_CONTEXT")]
     pub back: Option<usize>,
 
-    /// Expected patterns after the cursor to skip to
+    /// Expected lines after each candidate to rescan for a skipped block
     #[usage(env = "EXPECT_LOOK_AHEAD_CONTEXT")]
     pub ahead: Option<usize>,
 
-    /// Symmetric cap for both sides
+    /// Symmetric cap for both rescan directions
     #[usage(env = "EXPECT_CONTEXT_WINDOW")]
     pub context: Option<usize>,
 
