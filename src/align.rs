@@ -34,7 +34,7 @@ struct LiteralIndex {
 }
 
 impl LiteralIndex {
-    fn new(matchers: &[Box<dyn Matcher>]) -> (Option<Self>, Vec<usize>) {
+    fn new(matchers: &[Matcher]) -> (Option<Self>, Vec<usize>) {
         let mut by_literal: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         let mut always = Vec::new();
 
@@ -113,7 +113,7 @@ const MAX_STATES: usize = 64;
 /// path are emitted at once; the rest wait until the paths agree, collapse, or
 /// reach the pending limit.
 pub struct Aligner {
-    expected: Vec<Box<dyn Matcher>>,
+    expected: Vec<Matcher>,
     window: Window,
     literal_index: Option<LiteralIndex>,
     always_candidates: Vec<usize>,
@@ -123,7 +123,7 @@ pub struct Aligner {
 }
 
 impl Aligner {
-    pub fn new(expected: Vec<Box<dyn Matcher>>, window: Window) -> Self {
+    pub fn new(expected: Vec<Matcher>, window: Window) -> Self {
         let (literal_index, always_candidates) = LiteralIndex::new(&expected);
 
         Aligner {
@@ -290,13 +290,7 @@ impl Aligner {
             state.matches.drain(..agreed);
         }
 
-        let mut out = Vec::new();
-        for (line, matched) in lines.into_iter().zip(matches) {
-            if !matched {
-                out.push(line);
-            }
-        }
-        out
+        unmatched(lines, matches)
     }
 
     /// Emit all pending lines. When several equally good paths remain, a line
@@ -312,13 +306,7 @@ impl Aligner {
             state.matches.clear();
         }
 
-        let mut out = Vec::new();
-        for (line, matched) in self.pending.drain(..).zip(matches) {
-            if !matched {
-                out.push(line);
-            }
-        }
-        out
+        unmatched(std::mem::take(&mut self.pending), matches)
     }
 
     /// Drop paths that explain fewer pending lines than the best ones. If
@@ -391,6 +379,18 @@ fn merge_states(states: Vec<State>) -> Vec<State> {
 
 fn score(matches: &[bool]) -> usize {
     matches.iter().filter(|&&m| m).count()
+}
+
+/// The lines whose `matched` flag is false, in order.
+fn unmatched(
+    lines: impl IntoIterator<Item = String>,
+    matched: impl IntoIterator<Item = bool>,
+) -> Vec<String> {
+    lines
+        .into_iter()
+        .zip(matched)
+        .filter_map(|(line, matched)| (!matched).then_some(line))
+        .collect()
 }
 
 /// The history shared by the best paths. Ties are intersected so a fallback

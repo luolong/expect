@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{stderr, stdin, stdout, BufRead, BufReader, Write};
+use std::io::{stderr, stdin, stdout, BufRead, BufReader, Cursor, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -51,18 +51,16 @@ fn main() -> anyhow::Result<()> {
         &effective.define,
     )?;
 
-    if let Some(filename) = &effective.from_file {
-        let file = File::open(filename)
-            .with_context(|| format!("Opening file: {}", filename.display()))?;
+    let reader: Box<dyn BufRead> = match &effective.from_file {
+        Some(filename) => {
+            Box::new(BufReader::new(File::open(filename).with_context(|| {
+                format!("Opening file: {}", filename.display())
+            })?))
+        }
+        None => Box::new(BufReader::new(Cursor::new(effective.args.join(" ")))),
+    };
 
-        let reader: &mut dyn BufRead = &mut BufReader::new(file);
-        filter_matching_lines(reader, effective.strategy, &library, effective.window)
-    } else {
-        let args = effective.args.join(" ");
-        let expected_input = args.as_bytes();
-        let reader: &mut dyn BufRead = &mut BufReader::new(expected_input);
-        filter_matching_lines(reader, effective.strategy, &library, effective.window)
-    }
+    filter_matching_lines(reader, effective.strategy, &library, effective.window)
 }
 
 /// Build the token library: the core set, then the extended directory, then any
@@ -75,11 +73,7 @@ fn library(
 ) -> anyhow::Result<Library> {
     let mut library = Library::core()?;
 
-    let extended = match dir {
-        Some(dir) => Some(dir.to_path_buf()),
-        None => Library::extended_dir(),
-    };
-    if let Some(dir) = extended {
+    if let Some(dir) = dir.map(Path::to_path_buf).or_else(Library::extended_dir) {
         library.extend(Library::load_dir(&dir)?);
     }
 
@@ -95,7 +89,7 @@ fn library(
 }
 
 fn filter_matching_lines(
-    expected_input: &mut dyn BufRead,
+    expected_input: impl BufRead,
     strategy: Strategy,
     library: &Library,
     window: Window,

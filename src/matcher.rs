@@ -3,23 +3,6 @@ use regex::Regex;
 use crate::library::Library;
 use crate::pattern::Pattern;
 
-/// Decides whether an actual input line corresponds to an expected line.
-///
-/// Strategies differ only in how strictly they compare. The strategy is
-/// selected on the command line, not inferred from the input.
-pub trait Matcher {
-    /// The expected line this matcher was built from, for diagnostics.
-    fn expected(&self) -> &str;
-
-    /// Does `line` match this expected line?
-    fn matches(&self, line: &str) -> bool;
-
-    /// A literal substring that every matching line must contain, if known.
-    fn literal(&self) -> Option<&str> {
-        None
-    }
-}
-
 /// Matching strategy applied to every expected line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, usage_rs::ValueEnum)]
 pub enum Strategy {
@@ -32,93 +15,55 @@ pub enum Strategy {
 }
 
 impl Strategy {
-    pub fn compile(self, expected: &str, library: &Library) -> anyhow::Result<Box<dyn Matcher>> {
+    pub fn compile(self, expected: &str, library: &Library) -> anyhow::Result<Matcher> {
+        Ok(match self {
+            Strategy::Exact => Matcher::Exact(expected.to_string()),
+            Strategy::Regex => Matcher::Regex {
+                expected: expected.to_string(),
+                regex: Regex::new(&format!("^(?:{expected})$"))
+                    .map_err(|err| anyhow::anyhow!("invalid pattern '{expected}': {err}"))?,
+            },
+            Strategy::Pattern => Matcher::Pattern {
+                expected: expected.to_string(),
+                pattern: Pattern::compile(expected, library)?,
+            },
+        })
+    }
+}
+
+/// A compiled expected line. Strategies differ only in how strictly they
+/// compare; the strategy is selected on the command line, not inferred.
+pub enum Matcher {
+    Exact(String),
+    Regex { expected: String, regex: Regex },
+    Pattern { expected: String, pattern: Pattern },
+}
+
+impl Matcher {
+    /// The expected line this matcher was built from, for diagnostics.
+    pub fn expected(&self) -> &str {
         match self {
-            Strategy::Exact => Ok(Box::new(Exact::new(expected))),
-            Strategy::Regex => Ok(Box::new(RegexMatcher::new(expected)?)),
-            Strategy::Pattern => Ok(Box::new(PatternMatcher::new(expected, library)?)),
+            Matcher::Exact(text) => text,
+            Matcher::Regex { expected, .. } | Matcher::Pattern { expected, .. } => expected,
         }
     }
-}
 
-struct Exact {
-    expected: String,
-}
-
-impl Exact {
-    fn new(expected: &str) -> Self {
-        Exact {
-            expected: expected.to_string(),
+    /// Does `line` match this expected line?
+    pub fn matches(&self, line: &str) -> bool {
+        match self {
+            Matcher::Exact(text) => text == line,
+            Matcher::Regex { regex, .. } => regex.is_match(line),
+            Matcher::Pattern { pattern, .. } => pattern.is_match(line),
         }
     }
-}
 
-impl Matcher for Exact {
-    fn expected(&self) -> &str {
-        &self.expected
-    }
-
-    fn matches(&self, line: &str) -> bool {
-        self.expected == line
-    }
-
-    fn literal(&self) -> Option<&str> {
-        (!self.expected.is_empty()).then_some(self.expected.as_str())
-    }
-}
-
-struct RegexMatcher {
-    expected: String,
-    pattern: Regex,
-}
-
-impl RegexMatcher {
-    fn new(expected: &str) -> anyhow::Result<Self> {
-        let pattern = Regex::new(&format!("^(?:{expected})$"))
-            .map_err(|err| anyhow::anyhow!("invalid pattern '{expected}': {err}"))?;
-
-        Ok(RegexMatcher {
-            expected: expected.to_string(),
-            pattern,
-        })
-    }
-}
-
-impl Matcher for RegexMatcher {
-    fn expected(&self) -> &str {
-        &self.expected
-    }
-
-    fn matches(&self, line: &str) -> bool {
-        self.pattern.is_match(line)
-    }
-}
-
-struct PatternMatcher {
-    expected: String,
-    pattern: Pattern,
-}
-
-impl PatternMatcher {
-    fn new(expected: &str, library: &Library) -> anyhow::Result<Self> {
-        Ok(PatternMatcher {
-            expected: expected.to_string(),
-            pattern: Pattern::compile(expected, library)?,
-        })
-    }
-}
-
-impl Matcher for PatternMatcher {
-    fn expected(&self) -> &str {
-        &self.expected
-    }
-
-    fn matches(&self, line: &str) -> bool {
-        self.pattern.is_match(line)
-    }
-
-    fn literal(&self) -> Option<&str> {
-        self.pattern.literal()
+    /// A literal substring that every matching line must contain, if known.
+    pub fn literal(&self) -> Option<&str> {
+        match self {
+            Matcher::Exact(text) => (!text.is_empty()).then_some(text.as_str()),
+            Matcher::Regex { .. } => None,
+            Matcher::Pattern { pattern, .. } => pattern.literal(),
+        }
     }
 }
 
