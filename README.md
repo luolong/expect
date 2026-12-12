@@ -123,12 +123,6 @@ when all surviving candidates agree.
 This is a bounded candidate search, not an exhaustive alignment. The bounds
 only matter on pathological input.
 
-## Literal prefilter
-
-Exact and pattern matchers expose a required literal. These literals are indexed
-with Aho-Corasick, so only patterns whose literal occurs in the line are fully
-checked. Regex patterns have no extracted literal and fall back to a full scan.
-
 ## Development
 
 The pipeline is defined with [Dagger](https://dagger.io) in `dagger/`, so the
