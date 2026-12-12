@@ -40,17 +40,17 @@ pub struct Options {
     #[usage(long, value_name = "DIR")]
     patterns_dir: Option<PathBuf>,
 
-    /// Optional cap: expected lines before each candidate to rescan for a loop
+    /// Optional cap: earlier expected lines to search for a repeated block
     /// (default: all previous)
     #[usage(short = 'B', long = "backtracking-context", value_name = "N")]
     back: Option<usize>,
 
-    /// Optional cap: expected lines after each candidate to rescan for a
-    /// skipped block (default: all remaining)
+    /// Optional cap: later expected lines to search for a missing line
+    /// (default: all remaining)
     #[usage(short = 'A', long = "look-ahead-context", value_name = "N")]
     ahead: Option<usize>,
 
-    /// Optional cap for both rescan directions; overridden by
+    /// Optional cap for both directions; overridden by
     /// --backtracking-context or --look-ahead-context
     #[usage(short = 'C', long = "context-window", value_name = "N")]
     context: Option<usize>,
@@ -116,15 +116,15 @@ pub struct Settings {
     )]
     pub strategy: String,
 
-    /// Expected lines before each candidate to rescan for a loop
+    /// Earlier expected lines to search for a repeated block
     #[usage(env = "EXPECT_BACKTRACKING_CONTEXT")]
     pub back: Option<usize>,
 
-    /// Expected lines after each candidate to rescan for a skipped block
+    /// Later expected lines to search for a missing line
     #[usage(env = "EXPECT_LOOK_AHEAD_CONTEXT")]
     pub ahead: Option<usize>,
 
-    /// Symmetric cap for both rescan directions
+    /// Symmetric cap for both directions
     #[usage(env = "EXPECT_CONTEXT_WINDOW")]
     pub context: Option<usize>,
 
