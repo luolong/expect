@@ -172,9 +172,7 @@ impl Library {
         let mut library = Library::default();
 
         if let Some(section) = table.get("tokens") {
-            let section = section
-                .as_table()
-                .ok_or_else(|| anyhow::anyhow!("'tokens' must be a table"))?;
+            let section = as_table(section, "tokens")?;
 
             for (name, value) in section {
                 let fragment = value
@@ -188,9 +186,7 @@ impl Library {
         }
 
         if let Some(section) = table.get("formats") {
-            let section = section
-                .as_table()
-                .ok_or_else(|| anyhow::anyhow!("'formats' must be a table"))?;
+            let section = as_table(section, "formats")?;
 
             for (key, value) in section {
                 let kind = Kind::from_section(key).ok_or_else(|| {
@@ -199,9 +195,7 @@ impl Library {
                     )
                 })?;
 
-                let entries = value
-                    .as_table()
-                    .ok_or_else(|| anyhow::anyhow!("'formats.{key}' must be a table"))?;
+                let entries = as_table(value, &format!("formats.{key}"))?;
 
                 for (name, value) in entries {
                     let fragment = value
@@ -216,9 +210,7 @@ impl Library {
         }
 
         if let Some(section) = table.get("aliases") {
-            let section = section
-                .as_table()
-                .ok_or_else(|| anyhow::anyhow!("'aliases' must be a table"))?;
+            let section = as_table(section, "aliases")?;
 
             for (name, value) in section {
                 let spec = value
@@ -232,6 +224,12 @@ impl Library {
 
         Ok(library)
     }
+}
+
+fn as_table<'a>(value: &'a toml::Value, name: &str) -> anyhow::Result<&'a toml::Table> {
+    value
+        .as_table()
+        .ok_or_else(|| anyhow::anyhow!("'{name}' must be a table"))
 }
 
 fn validate(fragment: &str) -> anyhow::Result<()> {

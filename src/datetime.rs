@@ -14,6 +14,8 @@
 //! 3. anything else is an example, from which a shape is inferred
 //!    (`<DATETIME:1 jan 2020 10:30:00.123UTC>`)
 
+use std::sync::LazyLock;
+
 use regex::Regex;
 
 /// Whether a format is a date, a time, or a combination of both.
@@ -161,12 +163,10 @@ pub fn strftime_to_regex(spec: &str) -> anyhow::Result<String> {
     Ok(out)
 }
 
-/// Infer a regex fragment from an example date, generalizing recognizable date
-/// and time components and keeping everything else literal.
-pub fn infer_from_example(example: &str) -> anyhow::Result<String> {
-    // Tried in order at the cursor; the first anchored match wins, so the more
-    // specific atoms must come first.
-    let atoms: Vec<(Regex, &str)> = [
+/// Recognized components, tried in order at the cursor. The first anchored
+/// match wins, so the more specific atoms must come first.
+static ATOMS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
+    [
         (
             r"^\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?",
             r"\d{1,2}:\d{2}:\d{2}(?:\.\d+)?",
@@ -190,15 +190,19 @@ pub fn infer_from_example(example: &str) -> anyhow::Result<String> {
     ]
     .into_iter()
     .map(|(pattern, fragment)| (Regex::new(pattern).unwrap(), fragment))
-    .collect();
+    .collect()
+});
 
+/// Infer a regex fragment from an example date, generalizing recognizable date
+/// and time components and keeping everything else literal.
+pub fn infer_from_example(example: &str) -> anyhow::Result<String> {
     let mut out = String::new();
     let mut pos = 0;
 
     while pos < example.len() {
         let rest = &example[pos..];
 
-        match atoms
+        match ATOMS
             .iter()
             .find_map(|(regex, fragment)| regex.find(rest).map(|m| (m.end(), *fragment)))
         {
