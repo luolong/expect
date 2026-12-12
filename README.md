@@ -49,20 +49,21 @@ expect -s pattern -f expected.patterns -D 'TRACE=[0-9a-f]{16}'
 
 ## Matching context
 
-By default the expected list itself is the bound: the aligner may reconsider
-any previous expected line and skip ahead to any remaining one. This handles
-repeated blocks and missing lines without extra flags.
+By default the expected list itself is the bound: when no candidate continues,
+the rescan can find a loop anywhere before the candidate positions or a skipped
+block anywhere after them. This handles repeated blocks and missing lines
+without extra flags.
 
 `-B`, `-A`, and `-C` are optional caps:
 
 | Flag | Meaning |
 | --- | --- |
-| `-B N`, `--backtracking-context N` | Reconsider at most N previous expected lines |
-| `-A N`, `--look-ahead-context N` | Skip ahead at most N expected lines |
-| `-C N`, `--context-window N` | Cap both sides unless `-B` or `-A` overrides a side |
+| `-B N`, `--backtracking-context N` | Rescan at most N expected lines before each candidate for a loop |
+| `-A N`, `--look-ahead-context N` | Rescan at most N expected lines after each candidate for a skipped block |
+| `-C N`, `--context-window N` | Cap both rescan directions unless `-B` or `-A` overrides a side |
 
-Use them to make matching local, not because the default is slow. For example,
-`-B 0` is forward-only, and `-A 0` refuses to skip missing expected lines.
+Use them to make rescanning local, not because the default is slow. For example,
+`-B 0` disables loop rescanning, and `-A 0` disables skipped-block rescanning.
 
 ## Configuration
 
@@ -122,14 +123,15 @@ After that, each candidate checks only its next expected line. Candidates that
 continue advance; candidates that do not are dropped. If 4 of 8 candidates
 continue, the line is suppressed and only those 4 remain.
 
-When no candidate continues, the matcher rescans the window. A match earlier
-than the current cursor is a loop; a match later is a skipped block. The
-matching positions become the new candidates. If the rescan finds nothing, the
-line is printed and the surviving candidates stay available. The rescan uses
-the configured window, so `-B` and `-A` caps still apply.
+When no candidate continues, the matcher rescans the window around the
+surviving candidates. Matches before a candidate position indicate a loop;
+matches after it indicate a skipped block. Those positions become the new
+candidate set. If the rescan finds nothing, the line is printed and the
+surviving candidates stay available. The rescan uses the configured window, so
+`-B` and `-A` caps still apply.
 
-Candidates collapse as following lines narrow the choice. Pending lines are
-suppressed only when all surviving candidates agree.
+The new candidates collapse as following lines narrow the choice. Pending lines
+are suppressed only when all surviving candidates agree.
 
 This is a bounded candidate search, not an exhaustive alignment. The bounds
 only matter on pathological input.

@@ -1,19 +1,16 @@
 //! Stream alignment of expected lines against actual input.
 //!
-//! The expected lines form an ordered queue. An actual line is suppressed when
-//! it matches an expected line in the matching window around the cursor, and
-//! that expected line becomes the new cursor. Matching a line *later* in the
-//! queue means the expected lines in between never appeared, so they are
-//! skipped. Matching a line *earlier* in the queue rewinds the cursor, which
-//! lets a block of expected lines repeat.
+//! The expected lines form an ordered queue. Candidate cursors represent
+//! possible alignments. The first line is matched against the window, producing
+//! candidates. After that, each candidate checks only the next expected line.
+//! Candidates that continue advance; candidates that do not are dropped.
 //!
-//! Both sides are bounded by the expected list itself. `back` and `ahead` may
-//! tighten those bounds; `None` leaves a side unbounded within the list. The
-//! first line is matched against the window, producing candidate cursors.
-//! After that, each candidate checks only the next expected line. If some
-//! candidates continue, the line is suppressed and the others are dropped. If
-//! none continue, the window is rescanned to find a loop or a skipped block.
-//! Pending output is held only while surviving paths disagree.
+//! When no candidate continues, the window is rescanned around the surviving
+//! candidates. Matches before a candidate position start a loop; matches after
+//! it skip expected lines. Those positions become the new candidate set, which
+//! collapses as later lines narrow it. Both sides are bounded by the expected
+//! list itself; `back` and `ahead` may tighten those bounds. Pending output is
+//! held only while surviving paths disagree.
 //!
 //! This stays stream alignment: a line is suppressed only by consuming an
 //! expected line, and each actual line is consumed at most once. Unexpected
@@ -74,16 +71,16 @@ impl LiteralIndex {
     }
 }
 
-/// How far around the cursor an actual line may match.
+/// How far around a candidate cursor the rescan may look.
 ///
 /// `None` on either side means the expected list itself is the bound: all
-/// previous patterns may be reconsidered, or all remaining patterns may be
+/// previous patterns may start a loop, or all remaining patterns may be
 /// skipped to. `Window::default()` applies no tighter bound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Window {
-    /// Expected patterns before the cursor that may be reconsidered.
+    /// Expected patterns before a candidate that may start a loop.
     pub back: Option<usize>,
-    /// Expected patterns after the cursor that may be skipped to.
+    /// Expected patterns after a candidate that may be skipped to.
     pub ahead: Option<usize>,
 }
 
@@ -111,9 +108,10 @@ const MAX_STATES: usize = 64;
 /// The first line produces candidate cursors from the window. After that each
 /// candidate checks only the next expected line; a line that continues some
 /// candidates is suppressed and the others are dropped. When none continue,
-/// the window is rescanned for a loop or skipped block. Lines whose outcome is
-/// already the same on every surviving path are emitted at once; the rest wait
-/// until the paths agree, collapse, or reach the pending limit.
+/// the window around the surviving candidates is rescanned for a loop or
+/// skipped block. Lines whose outcome is already the same on every surviving
+/// path are emitted at once; the rest wait until the paths agree, collapse, or
+/// reach the pending limit.
 pub struct Aligner {
     expected: Vec<Box<dyn Matcher>>,
     window: Window,
@@ -168,8 +166,8 @@ impl Aligner {
         if !next_states.is_empty() {
             self.states = merge_states(next_states);
         } else {
-            // Nothing continued, so this line may start a loop or skip ahead.
-            // Search the whole window again and use the matches as fresh
+            // Nothing continued, so this line may start a loop or skip
+            // expected lines. Rescan the window and use the matches as fresh
             // candidates.
             let empty_states = self.states.is_empty();
             let (lo, hi) = self.fallback_bounds();
@@ -238,7 +236,7 @@ impl Aligner {
         }
     }
 
-    /// The window around one cursor.
+    /// The rescan window around one candidate cursor.
     fn bounds(&self, cursor: usize) -> (usize, usize) {
         let last = self.expected.len() - 1;
         let lo = match self.window.back {
@@ -447,8 +445,8 @@ mod tests {
     }
 
     fn printed(expected: &[&str], actual: &[&str]) -> Vec<String> {
-        // The original one-line-per-expectation semantics, for the tests that
-        // pin down forward-only alignment.
+        // The original one-line-per-expectation semantics, for tests that pin
+        // down strict sequential alignment.
         printed_with(expected, actual, Window::new(Some(0), None))
     }
 
