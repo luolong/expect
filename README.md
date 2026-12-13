@@ -7,7 +7,7 @@ $ cat expected.txt
 starting
 done
 
-$ printf 'starting\nnoise\ndone\n' | expect -f expected.txt
+$ printf 'starting\nnoise\ndone\n' | expect expected.txt
 noise
 ```
 
@@ -19,14 +19,14 @@ matches an expected line; otherwise it is printed.
 `-s exact` (default) compares bytes:
 
 ```console
-expect -f expected.txt < actual.log
+expect expected.txt < actual.log
 ```
 
 `-s regex` treats each expected line as a regular expression. Anchors are added
 automatically, so the pattern must match the whole line:
 
 ```console
-printf 'warning: unused\nok\n' | expect -s regex -f <(printf '^warning:.*\n')
+printf 'warning: unused\nok\n' | expect -s regex <(printf '^warning:.*\n')
 ```
 
 `-s pattern` matches literals plus `<...>` tokens:
@@ -44,7 +44,7 @@ request <_> took <NUM>ms from <IPV4>
 Load extra tokens with `-p FILE` or define one with `-D NAME=REGEX`:
 
 ```console
-expect -s pattern -f expected.patterns -D 'TRACE=[0-9a-f]{16}'
+expect -s pattern -D 'TRACE=[0-9a-f]{16}' expected.patterns
 ```
 
 ## Repeated blocks and missing lines

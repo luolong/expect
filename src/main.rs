@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{stderr, stdin, stdout, BufRead, BufReader, Cursor, Write};
+use std::io::{stderr, stdin, stdout, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -51,14 +51,13 @@ fn main() -> anyhow::Result<()> {
         &effective.define,
     )?;
 
-    let reader: Box<dyn BufRead> = match &effective.from_file {
-        Some(filename) => {
-            Box::new(BufReader::new(File::open(filename).with_context(|| {
-                format!("Opening file: {}", filename.display())
-            })?))
-        }
-        None => Box::new(BufReader::new(Cursor::new(effective.args.join(" ")))),
-    };
+    let filename = effective
+        .from_file
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("an expected input file is required"))?;
+    let reader = BufReader::new(
+        File::open(filename).with_context(|| format!("Opening file: {}", filename.display()))?,
+    );
 
     filter_matching_lines(reader, effective.strategy, &library, effective.window)
 }
