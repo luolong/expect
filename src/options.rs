@@ -20,8 +20,8 @@ use crate::matcher::Strategy;
     config = Settings
 )]
 pub struct Options {
-    /// read expected input from the file
-    #[usage(short, long, value_name = "FILE")]
+    /// Expected input file
+    #[usage(arg, value_name = "FILE")]
     from_file: Option<PathBuf>,
 
     /// Strategy used to match expected lines against actual input
@@ -58,10 +58,6 @@ pub struct Options {
     #[getter(skip)]
     #[usage(subcommand)]
     pub command: Option<Command>,
-
-    /// Command line to start child process
-    #[usage(arg, hide)]
-    args: Vec<String>,
 }
 
 #[derive(Debug, Subcommands)]
@@ -103,19 +99,19 @@ const EXAMPLES: &str = r#"
 Filter standard output using an exact expected list:
 .PP
 .nf
-expect -f expected.txt < actual.log
+expect expected.txt < actual.log
 .fi
 .PP
 Treat each expected line as a regular expression:
 .PP
 .nf
-expect -s regex -f expected.regex < actual.log
+expect -s regex expected.regex < actual.log
 .fi
 .PP
 Use pattern matching with a one-off token:
 .PP
 .nf
-expect -s pattern -f expected.patterns -D 'TRACE=[0-9a-f]{16}' < actual.log
+expect -s pattern -D 'TRACE=[0-9a-f]{16}' expected.patterns < actual.log
 .fi
 "#;
 
@@ -185,7 +181,6 @@ pub struct Effective {
     pub define: Vec<String>,
     pub patterns_dir: Option<PathBuf>,
     pub window: Window,
-    pub args: Vec<String>,
 }
 
 impl Options {
@@ -227,7 +222,6 @@ impl Options {
                 .clone()
                 .or_else(|| settings.patterns_dir.clone()),
             window: Window::new(back, ahead),
-            args: self.args.clone(),
         })
     }
 }
@@ -279,8 +273,7 @@ mod tests {
     use super::*;
 
     fn options(args: &[&str]) -> Options {
-        let mut argv: Vec<&OsStr> = vec![OsStr::new("expect")];
-        argv.extend(args.iter().map(OsStr::new));
+        let mut argv: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
         argv.push(OsStr::new("dummy"));
         Options::parse_from(&argv).expect("parse options")
     }

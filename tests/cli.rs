@@ -44,7 +44,7 @@ fn run_configured(
     let expected_file = TempFile::new(expected);
     let mut command = Command::new(env!("CARGO_BIN_EXE_expect"));
     command.args(args);
-    command.arg("-f").arg(expected_file.path());
+    command.arg(expected_file.path());
     if let Some(dir) = dir {
         command.current_dir(dir);
     }
@@ -267,7 +267,6 @@ fn missing_expected_file_is_reported() {
         NEXT_ID.fetch_add(1, Ordering::Relaxed)
     ));
     let output = Command::new(env!("CARGO_BIN_EXE_expect"))
-        .arg("-f")
         .arg(path)
         .stdin(Stdio::null())
         .output()
@@ -358,5 +357,5 @@ fn manpage_subcommand_prints_roff() {
     assert!(page.starts_with(".TH EXPECT 1"));
     assert!(page.contains("strategy"));
     assert!(page.contains(".SH EXAMPLES"));
-    assert!(page.contains("expect -f expected.txt"));
+    assert!(page.contains("expect expected.txt"));
 }

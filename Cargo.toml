@@ -1,5 +1,5 @@
 [package]
-name = "expect"
+name = "expect-cli"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.91"
@@ -7,6 +7,10 @@ rust-version = "1.91"
 description = "Suppress expected output from stdin."
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[[bin]]
+name = "expect"
+path = "src/main.rs"
 
 [dependencies]
 aho-corasick = "1"
