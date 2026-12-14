@@ -16,7 +16,7 @@ matches an expected line; otherwise it is printed.
 
 ## Strategies
 
-`-s exact` (default) compares bytes:
+`-s exact` (default) compares whole lines:
 
 ```console
 expect expected.txt < actual.log
@@ -161,12 +161,6 @@ Build a release binary for a specific target:
 ```sh
 dagger call build --source=. --target=x86_64-unknown-linux-gnu export --path=./expect
 ```
-
-## CI
-
-`.github/workflows/ci.yml` runs on every push and pull request. The
-`dagger/dagger-for-github` action is only a bridge: it installs the Dagger CLI
-and calls `dagger call ci` (compile + test) against the module.
 
 ## Release
 

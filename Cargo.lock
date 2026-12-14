@@ -55,6 +55,7 @@ dependencies = [
  "derive-getters",
  "log",
  "regex",
+ "regex-syntax",
  "toml",
  "usage-config",
  "usage-lib",
