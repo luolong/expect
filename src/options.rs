@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use derive_getters::Getters;
 use usage_rs::completion::Completion;
-use usage_rs::config::{resolve, EnvLayer, FileLayer, FileScope, Layers, XdgBase};
+use usage_rs::config::{resolve, EnvLayer, FileLayer, FileScope, Layers, WarningKind, XdgBase};
 use usage_rs::spec::ValueEnum as _;
 use usage_rs::{Args, Cli, Subcommands};
 
@@ -259,7 +259,28 @@ pub fn load_settings() -> anyhow::Result<Settings> {
     let resolved = resolve(Settings::SETTINGS_REGISTRY, layers)
         .map_err(|err| anyhow::anyhow!("loading configuration: {err}"))?;
 
-    for warning in usage_rs::config::explain::warnings(&resolved) {
+    let messages = usage_rs::config::explain::warnings(&resolved);
+    let mut fatal = Vec::new();
+    for (warning, message) in resolved.warnings.iter().zip(messages.iter()) {
+        if matches!(
+            warning.kind,
+            WarningKind::WrongType
+                | WarningKind::NotAllowed
+                | WarningKind::OutOfScope
+                | WarningKind::Removed
+                | WarningKind::Other
+        ) {
+            fatal.push(message.as_str());
+        }
+    }
+    if !fatal.is_empty() {
+        return Err(anyhow::anyhow!(
+            "invalid configuration: {}",
+            fatal.join("; ")
+        ));
+    }
+
+    for warning in &messages {
         eprintln!("{warning}");
     }
 

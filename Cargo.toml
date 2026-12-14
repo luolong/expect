@@ -18,6 +18,7 @@ anyhow = "1"
 derive-getters = "0.3"
 log = "0.4.20"
 regex = "1"
+regex-syntax = "0.8"
 toml = "1.1.8"
 usage-config = { version = "7", features = ["toml"] }
 usage-lib = { version = "7", default-features = false, features = ["manpage"] }
